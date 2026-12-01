@@ -5,7 +5,7 @@ import './CareersPage.css';
 
 const HERO_IMAGE = 'https://static.wixstatic.com/media/9d31c9_33551de5580a4b118328c6368cfe0c6f~mv2.jpg/v1/fill/w_1340,h_656,al_c,q_85,usm_0.66_1.00_0.01,enc_avif,quality_auto/9d31c9_33551de5580a4b118328c6368cfe0c6f~mv2.jpg';
 
-const CACHE_KEY = 'pydah_careers_openings';
+const CACHE_KEY = 'pydah_careers_openings_v2';
 const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
 
 // Load cached data immediately
@@ -41,7 +41,11 @@ const saveToCache = (data) => {
 const CareersPage = () => {
   // Initialize with cached data if available for instant display
   const cachedData = useMemo(() => loadCachedData(), []);
-  const [forms, setForms] = useState(cachedData || { teaching: [], nonTeaching: [] });
+  const [forms, setForms] = useState(
+    cachedData
+      ? { teaching: cachedData.teaching || [], nonTeaching: cachedData.nonTeaching || [] }
+      : { teaching: [], nonTeaching: [] }
+  );
   const [activeTab, setActiveTab] = useState('teaching');
   const [loading, setLoading] = useState(!cachedData); // Only show loading if no cache
   const [error, setError] = useState('');
@@ -145,14 +149,14 @@ const CareersPage = () => {
                 className={`careers-tab ${activeTab === 'teaching' ? 'active' : ''}`}
                 onClick={() => setActiveTab('teaching')}
               >
-                Teaching
+                Teaching ({forms.teaching.length})
               </button>
               <button
                 type="button"
                 className={`careers-tab ${activeTab === 'nonTeaching' ? 'active' : ''}`}
                 onClick={() => setActiveTab('nonTeaching')}
               >
-                Non Teaching
+                Non Teaching ({forms.nonTeaching.length})
               </button>
             </div>
           </header>
@@ -166,21 +170,30 @@ const CareersPage = () => {
           )}
 
           {!loading && !error && currentForms.length === 0 && (
-            <div className="careers-status">No active positions available right now. Please check back soon.</div>
+            <div className="careers-status">No matching applications found for the selected course or filter.</div>
           )}
 
           <div className="careers-job-list">
             {currentForms.map((form) => {
               const subtitle = buildSubtitle(form);
+              const statusLabel = !form.isActive ? 'Hidden' : form.isClosed ? 'Closed' : 'Open';
 
               return (
-                <article key={form.id} className="careers-job">
+                <article key={form.id} className={`careers-job ${form.isHidden ? 'careers-job-hidden' : ''}`}>
                   <div className="careers-job-info">
-                    <h3>{form.title || form.position}</h3>
+                    <div className="careers-job-title-row">
+                      <h3>{form.title || form.position}</h3>
+                      {form.isHidden && (
+                        <span className={`careers-status-badge ${!form.isActive ? 'hidden' : 'closed'}`}>
+                          {statusLabel}
+                        </span>
+                      )}
+                    </div>
                     {subtitle && (
                       <p className="careers-job-subtitle">{subtitle}</p>
                     )}
                     <div className="careers-job-meta">
+                      {form.campus && <span>{form.campus}</span>}
                       {form.department && <span>{form.department}</span>}
                       {form.position && !form.title && <span>{form.position}</span>}
                       {form.vacancies !== undefined && form.vacancies !== null && (

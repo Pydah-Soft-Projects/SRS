@@ -1,6 +1,7 @@
 const express = require('express');
 const RecruitmentForm = require('../models/RecruitmentForm');
 const Candidate = require('../models/Candidate');
+const Course = require('../models/Course');
 const multer = require('multer');
 const os = require('os');
 const path = require('path');
@@ -489,49 +490,55 @@ router.delete('/:id', authenticateToken, requireSuperAdminOrWritePermission('for
   }
 });
 
-// Public endpoint to fetch active recruitment forms grouped by category
+// Public endpoint to fetch recruitment forms (including hidden/closed) and active courses
 router.get('/public/active', async (req, res) => {
   try {
     const now = new Date();
     const baseFilters = {
-      formType: 'candidate_profile',
-      isActive: true,
-      $or: [
-        { closingDate: { $exists: false } },
-        { closingDate: null },
-        { closingDate: { $gte: now } }
-      ]
+      formType: 'candidate_profile'
     };
 
-    const selectFields = 'title description position department closingDate vacancies filledVacancies formCategory uniqueLink requirements createdAt';
+    const selectFields = 'title description position campus department closingDate vacancies filledVacancies formCategory uniqueLink requirements isActive createdAt';
 
-    const [teachingForms, nonTeachingForms] = await Promise.all([
+    const [teachingForms, nonTeachingForms, courses] = await Promise.all([
       RecruitmentForm.find({ ...baseFilters, formCategory: 'teaching' })
-        .sort({ createdAt: -1 })
+        .sort({ isActive: -1, closingDate: -1, createdAt: -1 })
         .select(selectFields)
         .lean(),
       RecruitmentForm.find({ ...baseFilters, formCategory: 'non_teaching' })
-        .sort({ createdAt: -1 })
+        .sort({ isActive: -1, closingDate: -1, createdAt: -1 })
         .select(selectFields)
+        .lean(),
+      Course.find({ isActive: true })
+        .select('campus department')
+        .sort({ campus: 1, department: 1 })
         .lean()
     ]);
 
-    const sanitizeForm = (form) => ({
-      id: form._id,
-      title: form.title,
-      description: form.description,
-      position: form.position,
-      department: form.department,
-      closingDate: form.closingDate,
-      vacancies: form.vacancies,
-      filledVacancies: form.filledVacancies,
-      uniqueLink: form.uniqueLink,
-      requirements: form.requirements || {}
-    });
+    const sanitizeForm = (form) => {
+      const isClosed = Boolean(form.closingDate && new Date(form.closingDate) < now);
+      return {
+        id: form._id,
+        title: form.title,
+        description: form.description,
+        position: form.position,
+        campus: form.campus,
+        department: form.department,
+        closingDate: form.closingDate,
+        vacancies: form.vacancies,
+        filledVacancies: form.filledVacancies,
+        uniqueLink: form.uniqueLink,
+        requirements: form.requirements || {},
+        isActive: form.isActive,
+        isClosed,
+        isHidden: !form.isActive || isClosed
+      };
+    };
 
     res.json({
       teaching: teachingForms.map(sanitizeForm),
-      nonTeaching: nonTeachingForms.map(sanitizeForm)
+      nonTeaching: nonTeachingForms.map(sanitizeForm),
+      courses
     });
   } catch (error) {
     console.error('❌ [PUBLIC FORMS FETCH] Error:', error.message);
@@ -550,15 +557,8 @@ router.get('/public/:uniqueLink', async (req, res) => {
       return res.status(404).json({ message: 'Form not found' });
     }
 
-    // Check if form is active and closing date hasn't passed
     const now = new Date();
-    const isClosed = form.closingDate && new Date(form.closingDate) < now;
-    
-    if (!form.isActive || isClosed) {
-      return res.status(404).json({ 
-        message: isClosed ? 'Form submission deadline has passed' : 'Form is not currently active' 
-      });
-    }
+    const isClosed = Boolean(form.closingDate && new Date(form.closingDate) < now);
 
     res.json({
       form: {
@@ -567,13 +567,16 @@ router.get('/public/:uniqueLink', async (req, res) => {
         description: form.description,
         formType: form.formType,
         formCategory: form.formCategory,
+        campus: form.campus,
         position: form.position,
         department: form.department,
         closingDate: form.closingDate,
         vacancies: form.vacancies,
         filledVacancies: form.filledVacancies,
         requirements: form.requirements,
-        formFields: form.formFields
+        formFields: form.formFields,
+        isActive: form.isActive,
+        isClosed
       }
     });
   } catch (error) {
@@ -587,12 +590,11 @@ const upload = multer({ dest: path.join(os.tmpdir(), 'uploads') });
 router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
   try {
     const form = await RecruitmentForm.findOne({
-      uniqueLink: req.params.uniqueLink,
-      isActive: true
+      uniqueLink: req.params.uniqueLink
     });
 
     if (!form) {
-      return res.status(404).json({ message: 'Form not found or inactive' });
+      return res.status(404).json({ message: 'Form not found' });
     }
 
     // Parse body (supports JSON and multipart)
