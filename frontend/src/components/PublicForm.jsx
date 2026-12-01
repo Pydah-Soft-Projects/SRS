@@ -63,15 +63,6 @@ const PublicForm = () => {
       const formData = response.data.form;
       setForm(formData);
 
-      if (formData.closingDate) {
-        const closingDate = new Date(formData.closingDate);
-        if (closingDate < new Date()) {
-          setError('Form submission deadline has passed. This form is no longer accepting applications.');
-          setLoading(false);
-          return;
-        }
-      }
-
       const initialData = {};
       formData.formFields.forEach(field => {
         initialData[field.fieldName] = '';
@@ -912,7 +903,7 @@ const PublicForm = () => {
                 submissionState === 'processing' && 'processing',
                 submissionState === 'uploading' && 'uploading'
               )}
-              disabled={submitting || (form?.closingDate && new Date(form.closingDate) < new Date())}
+              disabled={submitting}
             >
               {submitting ? (
                 <>

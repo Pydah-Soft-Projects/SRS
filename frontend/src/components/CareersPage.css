@@ -167,6 +167,40 @@
   background-color: var(--danger-light);
 }
 
+.careers-job-title-row {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  flex-wrap: wrap;
+}
+
+.careers-status-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.18rem 0.6rem;
+  border-radius: 9999px;
+  font-size: 0.7rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.careers-status-badge.hidden {
+  background-color: rgba(245, 158, 11, 0.14);
+  color: #b45309;
+  border: 1px solid rgba(245, 158, 11, 0.35);
+}
+
+.careers-status-badge.closed {
+  background-color: rgba(100, 116, 139, 0.14);
+  color: #475569;
+  border: 1px solid rgba(100, 116, 139, 0.3);
+}
+
+.careers-job-hidden {
+  border-style: dashed;
+}
+
 .careers-job-list {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

@@ -4,6 +4,21 @@ const { authenticateToken, requireSuperAdminOrPermission } = require('../middlew
 
 const router = express.Router();
 
+// Public endpoint to list all active courses (campus & department)
+router.get('/public', async (req, res) => {
+  try {
+    const courses = await Course.find({ isActive: true })
+      .select('campus department')
+      .sort({ campus: 1, department: 1 })
+      .lean();
+
+    res.json({ courses });
+  } catch (error) {
+    console.error('Error fetching public courses:', error);
+    res.status(500).json({ message: 'Failed to fetch courses' });
+  }
+});
+
 // Get all courses
 router.get('/', authenticateToken, requireSuperAdminOrPermission('forms.manage'), async (req, res) => {
   try {
