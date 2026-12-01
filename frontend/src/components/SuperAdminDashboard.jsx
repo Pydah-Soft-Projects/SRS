@@ -52,7 +52,7 @@ const SuperAdminDashboard = () => {
       <Routes>
         <Route index element={<Suspense fallback={dashFallback}><DashboardOverview /></Suspense>} />
         <Route path="creation/*" element={<Suspense fallback={tableFallback}><FormsManagement /></Suspense>} />
-        <Route path="submissions/*" element={<Suspense fallback={tableFallback}><FormSubmissions /></Suspense>} />
+        <Route path="submissions/*" element={<Navigate to="/super-admin/candidates" replace />} />
         <Route path="tests/*" element={<Suspense fallback={tableFallback}><TestsManagement /></Suspense>} />
         <Route path="users/*" element={<Suspense fallback={tableFallback}><UsersManagement /></Suspense>} />
         <Route path="sub-admins/*" element={<Suspense fallback={tableFallback}><SubAdminManagement /></Suspense>} />

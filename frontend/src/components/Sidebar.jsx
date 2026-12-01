@@ -3,7 +3,6 @@ import { Link, useLocation, useNavigate } from 'react-router-dom';
 import {
   LayoutDashboard,
   FileText,
-  Inbox,
   ClipboardList,
   Users,
   ShieldCheck,
@@ -56,14 +55,18 @@ const Sidebar = ({ isOpen, toggleSidebar, isMobile }) => {
         title: 'Navigation',
         items: [
           { path: '/super-admin', icon: LayoutDashboard, label: 'Dashboard' },
-          { path: '/super-admin/creation', icon: FileText, label: 'Candidate Application' },
-          { path: '/super-admin/submissions', icon: Inbox, label: 'Application Submissions' },
+          { path: '/super-admin/creation', icon: FileText, label: 'Jobs' },
+          { path: '/super-admin/candidates', icon: Users, label: 'Candidates' },
           { path: '/super-admin/tests', icon: ClipboardList, label: 'Test Management' },
+          { path: '/super-admin/interviews', icon: Calendar, label: 'Interview Management' },
+        ],
+      },
+      {
+        title: 'Administration',
+        items: [
           { path: '/super-admin/users', icon: Users, label: 'Panel Members' },
           { path: '/super-admin/sub-admins', icon: ShieldCheck, label: 'User Management' },
           { path: '/super-admin/courses', icon: Building2, label: 'Campus Management' },
-          { path: '/super-admin/interviews', icon: Calendar, label: 'Interview Management' },
-          { path: '/super-admin/candidates', icon: Users, label: 'Candidate Management' },
           { path: '/super-admin/settings', icon: Settings, label: 'Notifications' },
         ],
       },
@@ -101,8 +104,7 @@ const Sidebar = ({ isOpen, toggleSidebar, isMobile }) => {
         items: [
           { path: '/sub-admin', icon: LayoutDashboard, label: 'Dashboard' },
           { path: '/sub-admin/forms', icon: FileText, label: 'Forms & Applications', permission: 'forms.manage' },
-          { path: '/sub-admin/submissions', icon: Inbox, label: 'Application Submissions', permission: 'forms.manage' },
-          { path: '/sub-admin/candidates', icon: Users, label: 'Candidate Management', permission: 'candidates.manage' },
+          { path: '/sub-admin/candidates', icon: Users, label: 'Candidates', permission: 'candidates.manage' },
           { path: '/sub-admin/tests', icon: ClipboardList, label: 'Test Management', permission: 'tests.manage' },
           { path: '/sub-admin/interviews', icon: Calendar, label: 'Interview Management', permission: 'interviews.manage' },
           { path: '/sub-admin/users', icon: Users, label: 'Panel Members', permission: 'panel_members.manage' },

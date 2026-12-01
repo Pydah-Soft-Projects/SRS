@@ -468,14 +468,17 @@ const CandidateManagement = () => {
   };
 
   const getStatusBadge = (status) => {
+    const normalized = (status || 'pending').toLowerCase();
     const variants = {
-      pending: 'secondary',
+      pending: 'primary',
       approved: 'info',
       rejected: 'danger',
       shortlisted: 'warning',
-      selected: 'success'
+      selected: 'success',
+      on_hold: 'secondary'
     };
-    return <Badge bg={variants[status] || 'secondary'} style={{ fontSize: '0.72rem', padding: '0.3rem 0.5rem', fontWeight: 600 }}>{status}</Badge>;
+    const label = normalized === 'pending' ? 'applied' : normalized.replace('_', ' ');
+    return <Badge bg={variants[normalized] || 'secondary'} style={{ fontSize: '0.72rem', padding: '0.3rem 0.5rem', fontWeight: 600 }}>{label}</Badge>;
   };
 
   const getWorkflowBadge = (workflow) => {
@@ -620,7 +623,7 @@ const CandidateManagement = () => {
       `"${c.form?.department || ''}"`,
       `"${c.form?.campus || c.personalDetails?.college || ''}"`,
       `"${c.form?.formCategory || ''}"`,
-      `"${c.finalDecision?.decision === 'selected' ? 'finalized' : c.status || ''}"`,
+      `"${c.finalDecision?.decision === 'selected' ? 'finalized' : (!c.status || c.status === 'pending' ? 'applied' : c.status)}"`,
       `"${c.workflow?.label || c.workflow?.stage || ''}"`,
       `"${c.workflow?.tests?.assigned || 0}"`,
       `"${c.workflow?.tests?.passed || 0}"`,
@@ -1432,7 +1435,7 @@ const CandidateManagement = () => {
       <Row className="mb-4">
         <Col>
           <div className="d-flex justify-content-between align-items-center">
-            <h2>Candidate Management</h2>
+            <h2>Candidates</h2>
             <Button
               variant="outline-primary"
               onClick={() => setShowDownloadDialog(true)}
@@ -1441,7 +1444,7 @@ const CandidateManagement = () => {
               Download Candidate Details
             </Button>
           </div>
-          <p>Manage approved candidates, monitor their progress, and review test results and interview feedback.</p>
+          <p>View all candidate submissions, manage candidates, monitor their progress, and review test results and interview feedback.</p>
         </Col>
       </Row>
 
@@ -1767,7 +1770,7 @@ const CandidateManagement = () => {
                     style={{ borderRadius: '6px', fontSize: '0.85rem', border: '1px solid var(--border)' }}
                   >
                     <option value="all">All Statuses</option>
-                    <option value="pending">Pending Review</option>
+                    <option value="pending">Applied</option>
                     <option value="approved">Approved</option>
                     <option value="shortlisted">Shortlisted</option>
                     <option value="selected">Selected / Finalized</option>
@@ -2863,9 +2866,7 @@ const CandidateManagement = () => {
                         <td>{candidate.form?.position || '—'}</td>
                         <td>{candidate.form?.campus || candidate.personalDetails?.college || '—'}</td>
                         <td>
-                          <Badge bg={candidate.status === 'selected' ? 'success' : candidate.status === 'rejected' ? 'danger' : 'info'}>
-                            {candidate.status || 'pending'}
-                          </Badge>
+                          {getStatusBadge(candidate.status)}
                         </td>
                         <td style={{ textAlign: 'center' }}>
                           <Button

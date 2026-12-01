@@ -14,6 +14,17 @@ const { getFrontendAppUrl } = require('../utils/frontendUrl');
 
 const router = express.Router();
 
+const getStartOfToday = () => {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  return start;
+};
+
+const isFormClosedByDate = (closingDate) => {
+  if (!closingDate) return false;
+  return new Date(closingDate) < getStartOfToday();
+};
+
 const DRIVE_UNSAFE_CHARS = /[\\/:*?"<>|#%]+/g;
 const sanitizeForDrive = (value, fallback = 'Untitled') => {
   if (!value || typeof value !== 'string') {
@@ -188,6 +199,7 @@ router.get('/', authenticateToken, requireSuperAdminOrPermission('forms.manage')
     console.log('\n📋 [FORMS FETCH] Request received from:', req.user.email);
     console.log('📋 [FORMS FETCH] Fetching all forms...');
     
+    await RecruitmentForm.checkClosingDates();
     const campusFilter = getCampusFilter(req.user);
     const forms = await RecruitmentForm.find(campusFilter)
       .populate('createdBy', 'name email')
@@ -216,6 +228,7 @@ router.get('/type/:formType', authenticateToken, requireSuperAdminOrPermission('
       return res.status(400).json({ message: 'Invalid form type' });
     }
 
+    await RecruitmentForm.checkClosingDates();
     const forms = await RecruitmentForm.find({ formType })
       .populate('createdBy', 'name email')
       .sort({ createdAt: -1 });
@@ -243,6 +256,7 @@ router.get('/category/:formCategory', authenticateToken, requireSuperAdminOrPerm
       return res.status(400).json({ message: 'Invalid form category' });
     }
 
+    await RecruitmentForm.checkClosingDates();
     const forms = await RecruitmentForm.find({ 
       formType: 'candidate_profile',
       formCategory 
@@ -270,6 +284,16 @@ router.get('/:id/stats', authenticateToken, requireSuperAdminOrPermission('forms
       return res.status(404).json({ message: 'Form not found' });
     }
 
+    const isClosed = isFormClosedByDate(form.closingDate);
+    if (isClosed && form.isActive) {
+      form.isActive = false;
+      await form.save();
+    }
+
+    if (!form.isActive || isClosed) {
+      return res.status(403).json({ message: 'This job application is closed or no longer accepting submissions.' });
+    }
+
     const stats = await form.getStats();
 
     res.json({
@@ -293,6 +317,16 @@ router.get('/:id/qr-code', authenticateToken, requireSuperAdminOrPermission('for
 
     if (!form) {
       return res.status(404).json({ message: 'Form not found' });
+    }
+
+    const isClosed = isFormClosedByDate(form.closingDate);
+    if (isClosed && form.isActive) {
+      form.isActive = false;
+      await form.save();
+    }
+
+    if (!form.isActive || isClosed) {
+      return res.status(403).json({ message: 'This job application is closed or no longer accepting submissions.' });
     }
 
     const normalizedLink = normalizeFormLink(form.uniqueLink, req);
@@ -454,6 +488,48 @@ router.put('/:id', authenticateToken, requireSuperAdminOrWritePermission('forms.
   }
 });
 
+// Directly update closing date for a form (Super Admin or permitted Sub Admin)
+router.patch('/:id/closing-date', authenticateToken, requireSuperAdminOrWritePermission('forms.manage'), async (req, res) => {
+  try {
+    const { closingDate } = req.body;
+    if (!closingDate) {
+      return res.status(400).json({ message: 'Closing date is required' });
+    }
+
+    const parsedDate = new Date(closingDate);
+    if (Number.isNaN(parsedDate.getTime())) {
+      return res.status(400).json({ message: 'Invalid closing date' });
+    }
+
+    const form = await RecruitmentForm.findById(req.params.id);
+    if (!form) {
+      return res.status(404).json({ message: 'Form not found' });
+    }
+
+    const isClosed = isFormClosedByDate(form.closingDate);
+    if (isClosed && form.isActive) {
+      form.isActive = false;
+      await form.save();
+    }
+
+    if (!form.isActive || isClosed) {
+      return res.status(403).json({ message: 'This job application is closed or no longer accepting submissions.' });
+    }
+
+    form.closingDate = parsedDate;
+    form.isActive = parsedDate >= getStartOfToday();
+    await form.save();
+
+    res.json({
+      message: 'Closing date updated successfully',
+      form: normalizeFormForResponse(form, req)
+    });
+  } catch (error) {
+    console.error('❌ [CLOSING DATE UPDATE] Error:', error.message);
+    res.status(500).json({ message: 'Server error updating closing date' });
+  }
+});
+
 // Delete form (Super Admin only)
 router.delete('/:id', authenticateToken, requireSuperAdminOrWritePermission('forms.manage'), async (req, res) => {
   try {
@@ -490,12 +566,17 @@ router.delete('/:id', authenticateToken, requireSuperAdminOrWritePermission('for
   }
 });
 
-// Public endpoint to fetch recruitment forms (including hidden/closed) and active courses
+// Public endpoint to fetch open and closed recruitment forms (excluding manually hidden) and active courses
 router.get('/public/active', async (req, res) => {
   try {
-    const now = new Date();
+    await RecruitmentForm.checkClosingDates();
+    const startOfToday = getStartOfToday();
     const baseFilters = {
-      formType: 'candidate_profile'
+      formType: 'candidate_profile',
+      $or: [
+        { isActive: true },
+        { closingDate: { $lt: startOfToday } }
+      ]
     };
 
     const selectFields = 'title description position campus department closingDate vacancies filledVacancies formCategory uniqueLink requirements isActive createdAt';
@@ -516,7 +597,7 @@ router.get('/public/active', async (req, res) => {
     ]);
 
     const sanitizeForm = (form) => {
-      const isClosed = Boolean(form.closingDate && new Date(form.closingDate) < now);
+      const isClosed = isFormClosedByDate(form.closingDate);
       return {
         id: form._id,
         title: form.title,
@@ -531,7 +612,7 @@ router.get('/public/active', async (req, res) => {
         requirements: form.requirements || {},
         isActive: form.isActive,
         isClosed,
-        isHidden: !form.isActive || isClosed
+        isHidden: !form.isActive && !isClosed
       };
     };
 
@@ -557,8 +638,11 @@ router.get('/public/:uniqueLink', async (req, res) => {
       return res.status(404).json({ message: 'Form not found' });
     }
 
-    const now = new Date();
-    const isClosed = Boolean(form.closingDate && new Date(form.closingDate) < now);
+    const isClosed = isFormClosedByDate(form.closingDate);
+    if (isClosed && form.isActive) {
+      form.isActive = false;
+      await form.save();
+    }
 
     res.json({
       form: {
@@ -595,6 +679,16 @@ router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
 
     if (!form) {
       return res.status(404).json({ message: 'Form not found' });
+    }
+
+    const isClosed = isFormClosedByDate(form.closingDate);
+    if (isClosed && form.isActive) {
+      form.isActive = false;
+      await form.save();
+    }
+
+    if (!form.isActive || isClosed) {
+      return res.status(403).json({ message: 'This job application is closed or no longer accepting submissions.' });
     }
 
     // Parse body (supports JSON and multipart)

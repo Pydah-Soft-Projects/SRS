@@ -1,7 +1,7 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import styled from 'styled-components';
 import api from '../../services/api';
-import { FaEdit, FaUserSlash, FaUserCheck, FaTrashAlt, FaPlus, FaTimes } from 'react-icons/fa';
+import { FaEdit, FaUserSlash, FaUserCheck, FaTrashAlt, FaPlus, FaTimes, FaIdBadge, FaSearch } from 'react-icons/fa';
 import SkeletonLoader from '../SkeletonLoader';
 import ToastNotificationContainer from '../ToastNotificationContainer';
 
@@ -205,6 +205,8 @@ const Label = styled.label`
 `;
 
 const Input = styled.input`
+  width: 100%;
+  box-sizing: border-box;
   padding: 0.7rem 0.85rem;
   border: 1px solid var(--border-strong);
   border-radius: 8px;
@@ -216,6 +218,47 @@ const Input = styled.input`
   &:focus {
     border-color: var(--accent);
     box-shadow: 0 0 0 3px rgba(249, 115, 22, 0.15);
+  }
+`;
+
+const CheckboxPanel = styled.div`
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 0.6rem 0.75rem;
+  max-height: 165px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+`;
+
+const CheckboxGrid = styled.div`
+  border: 1px solid var(--border-strong);
+  border-radius: 8px;
+  background: #ffffff;
+  padding: 0.65rem 0.75rem;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 0.45rem 0.75rem;
+`;
+
+const CheckboxLabel = styled.label`
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  font-size: 0.86rem;
+  color: var(--text-primary);
+  cursor: pointer;
+  user-select: none;
+  margin: 0;
+
+  input[type='checkbox'] {
+    width: 15px;
+    height: 15px;
+    accent-color: var(--primary);
+    cursor: pointer;
+    flex-shrink: 0;
   }
 `;
 
@@ -276,8 +319,18 @@ const UsersManagement = () => {
   const [toast, setToast] = useState({ type: '', message: '' });
   const [campuses, setCampuses] = useState([]);
   const [courses, setCourses] = useState([]);
+  const [showHrmModal, setShowHrmModal] = useState(false);
+  const [hrmQuery, setHrmQuery] = useState('');
+  const [hrmResults, setHrmResults] = useState([]);
+  const [hrmSearching, setHrmSearching] = useState(false);
+  const [hrmError, setHrmError] = useState('');
+  const [selectedHrmEmployee, setSelectedHrmEmployee] = useState(null);
+  const [hrmCampuses, setHrmCampuses] = useState([]);
+  const [hrmCourses, setHrmCourses] = useState([]);
+  const [hrmSubmitting, setHrmSubmitting] = useState(false);
+  const hrmSearchTimer = useRef(null);
   const [formData, setFormData] = useState({
-    campus: '',
+    campuses: [],
     name: '',
     email: '',
     password: '',
@@ -302,17 +355,31 @@ const UsersManagement = () => {
     }
   };
 
-  const fetchCoursesForCampus = async (campus) => {
-    if (!campus) {
+  const fetchCoursesForCampuses = async (selectedCampuses) => {
+    if (!Array.isArray(selectedCampuses) || selectedCampuses.length === 0) {
       setCourses([]);
-      return;
+      return [];
     }
     try {
-      const response = await api.get(`/courses/campus/${campus}`);
-      setCourses(response.data.courses || []);
+      const responses = await Promise.all(
+        selectedCampuses.map((campus) => api.get(`/courses/campus/${encodeURIComponent(campus)}`))
+      );
+      const merged = [];
+      const seen = new Set();
+      responses.forEach((res) => {
+        (res.data?.courses || []).forEach((course) => {
+          if (course?._id && !seen.has(course._id)) {
+            seen.add(course._id);
+            merged.push(course);
+          }
+        });
+      });
+      setCourses(merged);
+      return merged;
     } catch (error) {
       console.error('Error fetching courses:', error);
       setCourses([]);
+      return [];
     }
   };
 
@@ -338,14 +405,6 @@ const UsersManagement = () => {
           [child]: value
         }
       }));
-    } else if (name === 'campus') {
-      // When campus changes, fetch courses for that campus and reset selected courses
-      setFormData(prev => ({
-        ...prev,
-        campus: value,
-        courses: [] // Reset courses when campus changes
-      }));
-      fetchCoursesForCampus(value);
     } else {
       setFormData(prev => ({
         ...prev,
@@ -354,16 +413,36 @@ const UsersManagement = () => {
     }
   };
 
-  const handleCourseChange = (e) => {
-    const selectedOptions = Array.from(e.target.selectedOptions, option => option.value);
-    setFormData(prev => ({
+  const handleGuestCampusToggle = async (campusName) => {
+    const exists = formData.campuses.includes(campusName);
+    const nextCampuses = exists
+      ? formData.campuses.filter((c) => c !== campusName)
+      : [...formData.campuses, campusName];
+
+    setFormData((prev) => ({ ...prev, campuses: nextCampuses }));
+    const available = await fetchCoursesForCampuses(nextCampuses);
+    const validIds = new Set(available.map((c) => c._id));
+    setFormData((prev) => ({
       ...prev,
-      courses: selectedOptions
+      courses: prev.courses.filter((id) => validIds.has(id))
+    }));
+  };
+
+  const handleGuestCourseToggle = (courseId) => {
+    setFormData((prev) => ({
+      ...prev,
+      courses: prev.courses.includes(courseId)
+        ? prev.courses.filter((id) => id !== courseId)
+        : [...prev.courses, courseId]
     }));
   };
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    if (formData.campuses.length === 0) {
+      setToast({ type: 'danger', message: 'Please select at least one campus.' });
+      return;
+    }
     try {
       // Clean profile object - remove empty strings
       const cleanedProfile = Object.fromEntries(
@@ -371,12 +450,13 @@ const UsersManagement = () => {
       );
 
       const submitData = {
-        campus: formData.campus,
+        campus: formData.campuses.join(', '),
+        campuses: formData.campuses,
         name: formData.name,
         email: formData.email,
         password: formData.password,
         role: 'panel_member',
-        courses: formData.courses && formData.courses.length > 0 ? formData.courses : undefined,
+        courses: formData.courses && formData.courses.length > 0 ? formData.courses : [],
         profile: Object.keys(cleanedProfile).length > 0 ? cleanedProfile : undefined
       };
 
@@ -404,8 +484,11 @@ const UsersManagement = () => {
   const handleEdit = async (member) => {
     setEditingMember(member);
     const memberCourses = member.courses ? member.courses.map(c => typeof c === 'object' ? c._id : c) : [];
+    const memberCampuses = Array.isArray(member.campuses) && member.campuses.length > 0
+      ? member.campuses
+      : (member.campus ? member.campus.split(',').map((s) => s.trim()).filter(Boolean) : []);
     setFormData({
-      campus: member.campus || '',
+      campuses: memberCampuses,
       name: member.name,
       email: member.email,
       password: '',
@@ -415,9 +498,10 @@ const UsersManagement = () => {
         designation: member.profile?.designation || ''
       }
     });
-    // Fetch courses for the member's campus
-    if (member.campus) {
-      await fetchCoursesForCampus(member.campus);
+    if (memberCampuses.length > 0) {
+      await fetchCoursesForCampuses(memberCampuses);
+    } else {
+      setCourses([]);
     }
     setShowModal(true);
   };
@@ -444,7 +528,7 @@ const UsersManagement = () => {
 
   const resetForm = () => {
     setFormData({
-      campus: '',
+      campuses: [],
       name: '',
       email: '',
       password: '',
@@ -463,6 +547,123 @@ const UsersManagement = () => {
     setShowModal(true);
   };
 
+  const openHrmModal = () => {
+    setHrmQuery('');
+    setHrmResults([]);
+    setHrmError('');
+    setSelectedHrmEmployee(null);
+    setHrmCampuses([]);
+    setHrmCourses([]);
+    setCourses([]);
+    setShowHrmModal(true);
+  };
+
+  const handleHrmQueryChange = (e) => {
+    const val = e.target.value;
+    setHrmQuery(val);
+    setHrmError('');
+    if (hrmSearchTimer.current) clearTimeout(hrmSearchTimer.current);
+
+    if (val.trim().length < 2) {
+      setHrmResults([]);
+      return;
+    }
+
+    hrmSearchTimer.current = setTimeout(async () => {
+      try {
+        setHrmSearching(true);
+        const { data } = await api.get(`/auth/hrms/search-employees?q=${encodeURIComponent(val.trim())}`);
+        const employees = data.employees || [];
+        setHrmResults(employees);
+        if (employees.length === 0) {
+          setHrmError('No HRMS employees found matching your search.');
+        }
+      } catch (err) {
+        setHrmError(err.response?.data?.message || 'Failed to search HRMS employees.');
+        setHrmResults([]);
+      } finally {
+        setHrmSearching(false);
+      }
+    }, 350);
+  };
+
+  const selectHrmEmployee = (emp) => {
+    setSelectedHrmEmployee(emp);
+    setHrmError('');
+    const matchedCampus = campuses.find(
+      (c) => emp.division && c.toLowerCase() === String(emp.division).toLowerCase()
+    );
+    const initialCampuses = matchedCampus ? [matchedCampus] : [];
+    setHrmCampuses(initialCampuses);
+    setHrmCourses([]);
+    if (initialCampuses.length > 0) {
+      fetchCoursesForCampuses(initialCampuses);
+    } else {
+      setCourses([]);
+    }
+  };
+
+  const handleHrmCampusToggle = async (campusName) => {
+    const exists = hrmCampuses.includes(campusName);
+    const nextCampuses = exists
+      ? hrmCampuses.filter((c) => c !== campusName)
+      : [...hrmCampuses, campusName];
+
+    setHrmCampuses(nextCampuses);
+    const available = await fetchCoursesForCampuses(nextCampuses);
+    const validIds = new Set(available.map((c) => c._id));
+    setHrmCourses((prev) => prev.filter((id) => validIds.has(id)));
+  };
+
+  const handleHrmCourseToggle = (courseId) => {
+    setHrmCourses((prev) =>
+      prev.includes(courseId) ? prev.filter((id) => id !== courseId) : [...prev, courseId]
+    );
+  };
+
+  const handleHrmSubmit = async (e) => {
+    e.preventDefault();
+    if (!selectedHrmEmployee) {
+      setToast({ type: 'danger', message: 'Please search and select an HRMS employee first.' });
+      return;
+    }
+    if (hrmCampuses.length === 0) {
+      setToast({ type: 'danger', message: 'Please select at least one campus.' });
+      return;
+    }
+
+    try {
+      setHrmSubmitting(true);
+      await api.post('/auth/panel-members/hrms', {
+        employeeId: selectedHrmEmployee.emp_no,
+        name: selectedHrmEmployee.employee_name,
+        email: selectedHrmEmployee.email,
+        campus: hrmCampuses.join(', '),
+        campuses: hrmCampuses,
+        courses: hrmCourses.length > 0 ? hrmCourses : undefined,
+        profile: {
+          phone: selectedHrmEmployee.phone_number || undefined,
+          designation: selectedHrmEmployee.designation || undefined,
+          department: selectedHrmEmployee.department || undefined
+        }
+      });
+
+      setToast({
+        type: 'success',
+        message: `HRM panel member "${selectedHrmEmployee.employee_name}" created with Panel Member view.`
+      });
+      setShowHrmModal(false);
+      fetchPanelMembers();
+    } catch (error) {
+      setToast({
+        type: 'danger',
+        message: error.response?.data?.message || 'Failed to add HRM panel member'
+      });
+    } finally {
+      setHrmSubmitting(false);
+    }
+  };
+
   return (
     <Container>
       <Header>
@@ -470,9 +671,20 @@ const UsersManagement = () => {
           <Title>Panel Members Database</Title>
           <Subtitle>Step 3: Manage interview panel members for candidate evaluation.</Subtitle>
         </HeaderContent>
-        <AddButton onClick={openAddModal}>
-          <FaPlus size={12} /> Add Panel Member
-        </AddButton>
+        <div style={{ display: 'flex', gap: '0.75rem', flexWrap: 'wrap', alignItems: 'center' }}>
+          <AddButton onClick={openAddModal}>
+            <FaPlus size={12} /> Add Guest Panel Member
+          </AddButton>
+          <AddButton
+            onClick={openHrmModal}
+            style={{
+              background: 'linear-gradient(135deg, #0f766e 0%, #0d9488 100%)',
+              boxShadow: '0 4px 14px rgba(13, 148, 136, 0.25)'
+            }}
+          >
+            <FaIdBadge size={13} /> Add HRM Panel Member
+          </AddButton>
+        </div>
       </Header>
 
       <TableWrapper>
@@ -499,7 +711,7 @@ const UsersManagement = () => {
                 {panelMembers.length === 0 ? (
                   <tr>
                     <Td colSpan={8} style={{ textAlign: 'center', padding: '2.5rem', color: 'var(--text-secondary)' }}>
-                      No panel members found. Click "Add Panel Member" to add one.
+                      No panel members found. Click "Add Guest Panel Member" or "Add HRM Panel Member" to add one.
                     </Td>
                   </tr>
                 ) : (
@@ -507,6 +719,20 @@ const UsersManagement = () => {
                     <Tr key={member._id}>
                       <Td>
                         <span style={{ fontWeight: 600, color: 'var(--text-primary)' }}>{member.name}</span>
+                        {member.employeeId && (
+                          <span style={{
+                            marginLeft: '0.5rem',
+                            padding: '0.18rem 0.5rem',
+                            borderRadius: '6px',
+                            backgroundColor: '#ecfdf5',
+                            border: '1px solid #a7f3d0',
+                            color: '#065f46',
+                            fontSize: '0.72rem',
+                            fontWeight: 700
+                          }}>
+                            HRMS: {member.employeeId}
+                          </span>
+                        )}
                         {member.role === 'sub_admin' && (
                           <span style={{ 
                             marginLeft: '0.5rem',
@@ -523,7 +749,11 @@ const UsersManagement = () => {
                         )}
                       </Td>
                       <Td>{member.email}</Td>
-                      <Td>{member.campus || 'N/A'}</Td>
+                      <Td>
+                        {(Array.isArray(member.campuses) && member.campuses.length > 0)
+                          ? member.campuses.join(', ')
+                          : (member.campus || 'N/A')}
+                      </Td>
                       <Td>
                         {member.courses && member.courses.length > 0 ? (
                           <div style={{ display: 'flex', flexWrap: 'wrap', gap: '0.35rem' }}>
@@ -650,7 +880,7 @@ const UsersManagement = () => {
           <ModalContent>
             <ModalHeader>
               <ModalTitle>
-                {editingMember ? 'Edit Panel Member' : 'Add Panel Member'}
+                {editingMember ? 'Edit Panel Member' : 'Add Guest Panel Member'}
               </ModalTitle>
               <CloseButton onClick={() => setShowModal(false)} title="Close">
                 <FaTimes size={16} />
@@ -659,64 +889,99 @@ const UsersManagement = () => {
 
             <Form onSubmit={handleSubmit}>
               <FormGroup>
-                <Label htmlFor="campus">Campus *</Label>
-                <select
-                  id="campus"
-                  name="campus"
-                  value={formData.campus}
-                  onChange={handleInputChange}
-                  required
-                  style={{
-                    width: '100%',
-                    padding: '0.7rem 0.85rem',
-                    border: '1px solid var(--border-strong)',
-                    borderRadius: '8px',
-                    fontSize: '0.92rem',
-                    color: 'var(--text-primary)',
-                    outline: 'none',
-                    background: '#ffffff',
-                    transition: 'border-color 0.2s'
-                  }}
-                >
-                  <option value="">Select Campus</option>
-                  {campuses.map(campus => (
-                    <option key={campus} value={campus}>{campus}</option>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Label>Campuses *</Label>
+                  {campuses.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const allSelected = formData.campuses.length === campuses.length;
+                        const next = allSelected ? [] : [...campuses];
+                        setFormData((prev) => ({ ...prev, campuses: next }));
+                        const available = await fetchCoursesForCampuses(next);
+                        const validIds = new Set(available.map((c) => c._id));
+                        setFormData((prev) => ({
+                          ...prev,
+                          courses: prev.courses.filter((id) => validIds.has(id))
+                        }));
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        color: 'var(--primary)',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {formData.campuses.length === campuses.length ? 'Clear all' : 'Select all'}
+                    </button>
+                  )}
+                </div>
+                <CheckboxGrid>
+                  {campuses.map((campus) => (
+                    <CheckboxLabel key={campus}>
+                      <input
+                        type="checkbox"
+                        checked={formData.campuses.includes(campus)}
+                        onChange={() => handleGuestCampusToggle(campus)}
+                      />
+                      <span>{campus}</span>
+                    </CheckboxLabel>
                   ))}
-                </select>
+                </CheckboxGrid>
               </FormGroup>
 
-              {formData.campus && (
+              {formData.campuses.length > 0 && (
                 <FormGroup>
-                  <Label htmlFor="courses">Courses (Departments) *</Label>
-                  <select
-                    id="courses"
-                    name="courses"
-                    multiple
-                    value={formData.courses}
-                    onChange={handleCourseChange}
-                    required
-                    style={{
-                      width: '100%',
-                      padding: '0.7rem 0.85rem',
-                      border: '1px solid var(--border-strong)',
-                      borderRadius: '8px',
-                      fontSize: '0.92rem',
-                      color: 'var(--text-primary)',
-                      minHeight: '120px',
-                      outline: 'none',
-                      background: '#ffffff',
-                      transition: 'border-color 0.2s'
-                    }}
-                  >
-                    {courses.map(course => (
-                      <option key={course._id} value={course._id}>
-                        {course.department}
-                      </option>
-                    ))}
-                  </select>
-                  <small style={{ color: '#9a3412', fontSize: '0.8rem', marginTop: '0.35rem', display: 'block', fontWeight: 500 }}>
-                    Hold Ctrl (Windows) or Cmd (Mac) to select multiple courses
-                  </small>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Label>Courses (Departments)</Label>
+                    {courses.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allSelected = formData.courses.length === courses.length;
+                          setFormData((prev) => ({
+                            ...prev,
+                            courses: allSelected ? [] : courses.map((c) => c._id)
+                          }));
+                        }}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          color: 'var(--primary)',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {formData.courses.length === courses.length ? 'Clear all' : 'Select all'}
+                      </button>
+                    )}
+                  </div>
+                  <CheckboxPanel>
+                    {courses.length === 0 ? (
+                      <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                        No active courses found for selected campuses.
+                      </span>
+                    ) : (
+                      courses.map((course) => (
+                        <CheckboxLabel key={course._id}>
+                          <input
+                            type="checkbox"
+                            checked={formData.courses.includes(course._id)}
+                            onChange={() => handleGuestCourseToggle(course._id)}
+                          />
+                          <span>
+                            {course.department}
+                            {formData.campuses.length > 1 && course.campus ? ` (${course.campus})` : ''}
+                          </span>
+                        </CheckboxLabel>
+                      ))
+                    )}
+                  </CheckboxPanel>
                 </FormGroup>
               )}
 
@@ -799,6 +1064,243 @@ const UsersManagement = () => {
                 </CancelButton>
                 <SubmitButton type="submit">
                   {editingMember ? 'Update' : 'Create'}
+                </SubmitButton>
+              </ButtonGroup>
+            </Form>
+          </ModalContent>
+        </Modal>
+      )}
+      {showHrmModal && (
+        <Modal onClick={(e) => e.target === e.currentTarget && setShowHrmModal(false)}>
+          <ModalContent>
+            <ModalHeader>
+              <ModalTitle>Add HRM Panel Member</ModalTitle>
+              <CloseButton onClick={() => setShowHrmModal(false)} title="Close">
+                <FaTimes size={16} />
+              </CloseButton>
+            </ModalHeader>
+
+            <Form onSubmit={handleHrmSubmit}>
+              <FormGroup>
+                <Label htmlFor="hrms-search">Select HRMS Employee (Search by HRMS ID or Name) *</Label>
+                {!selectedHrmEmployee ? (
+                  <>
+                    <div style={{ position: 'relative' }}>
+                      <Input
+                        type="text"
+                        id="hrms-search"
+                        value={hrmQuery}
+                        onChange={handleHrmQueryChange}
+                        placeholder="Enter HRMS ID or employee name (min 2 chars)..."
+                        autoFocus
+                      />
+                      <FaSearch
+                        size={13}
+                        style={{
+                          position: 'absolute',
+                          right: '12px',
+                          top: '50%',
+                          transform: 'translateY(-50%)',
+                          color: 'var(--text-muted)'
+                        }}
+                      />
+                    </div>
+                    {hrmSearching && (
+                      <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', marginTop: '0.4rem' }}>
+                        Searching HRMS employees...
+                      </div>
+                    )}
+                    {hrmError && !hrmSearching && (
+                      <div style={{ fontSize: '0.82rem', color: '#dc2626', marginTop: '0.4rem' }}>
+                        {hrmError}
+                      </div>
+                    )}
+                    {hrmResults.length > 0 && (
+                      <div
+                        style={{
+                          marginTop: '0.5rem',
+                          maxHeight: '210px',
+                          overflowY: 'auto',
+                          border: '1px solid var(--border)',
+                          borderRadius: '8px',
+                          background: '#f8fafc'
+                        }}
+                      >
+                        {hrmResults.map((emp) => (
+                          <div
+                            key={emp._id}
+                            onClick={() => selectHrmEmployee(emp)}
+                            style={{
+                              padding: '0.6rem 0.85rem',
+                              borderBottom: '1px solid var(--border)',
+                              cursor: 'pointer',
+                              display: 'flex',
+                              justifyContent: 'space-between',
+                              alignItems: 'center',
+                              gap: '0.5rem',
+                              background: '#ffffff'
+                            }}
+                          >
+                            <div>
+                              <div style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                                {emp.employee_name}
+                              </div>
+                              <div style={{ fontSize: '0.76rem', color: 'var(--text-secondary)' }}>
+                                {emp.email || 'No email'} {emp.designation ? `· ${emp.designation}` : ''} {emp.department ? `· ${emp.department}` : ''}
+                              </div>
+                            </div>
+                            <span
+                              style={{
+                                fontSize: '0.74rem',
+                                fontWeight: 700,
+                                padding: '0.2rem 0.55rem',
+                                borderRadius: '6px',
+                                background: '#ecfdf5',
+                                color: '#065f46',
+                                border: '1px solid #a7f3d0',
+                                whiteSpace: 'nowrap'
+                              }}
+                            >
+                              ID: {emp.emp_no}
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </>
+                ) : (
+                  <div
+                    style={{
+                      padding: '0.75rem 0.9rem',
+                      borderRadius: '8px',
+                      border: '1px solid #a7f3d0',
+                      background: '#ecfdf5',
+                      display: 'flex',
+                      justifyContent: 'space-between',
+                      alignItems: 'center',
+                      gap: '0.75rem'
+                    }}
+                  >
+                    <div>
+                      <div style={{ fontWeight: 700, fontSize: '0.9rem', color: '#065f46' }}>
+                        {selectedHrmEmployee.employee_name} (HRMS ID: {selectedHrmEmployee.emp_no})
+                      </div>
+                      <div style={{ fontSize: '0.78rem', color: '#047857' }}>
+                        {selectedHrmEmployee.email}
+                        {selectedHrmEmployee.designation ? ` · ${selectedHrmEmployee.designation}` : ''}
+                      </div>
+                      <div style={{ fontSize: '0.74rem', color: '#065f46', marginTop: '0.2rem' }}>
+                        Creates user with <strong>Panel Member</strong> view only (authenticates via HRMS).
+                      </div>
+                    </div>
+                    <CancelButton
+                      type="button"
+                      onClick={() => setSelectedHrmEmployee(null)}
+                      style={{ padding: '0.35rem 0.75rem', fontSize: '0.78rem' }}
+                    >
+                      Change
+                    </CancelButton>
+                  </div>
+                )}
+              </FormGroup>
+
+              <FormGroup>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <Label>Campuses *</Label>
+                  {campuses.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const allSelected = hrmCampuses.length === campuses.length;
+                        const next = allSelected ? [] : [...campuses];
+                        setHrmCampuses(next);
+                        const available = await fetchCoursesForCampuses(next);
+                        const validIds = new Set(available.map((c) => c._id));
+                        setHrmCourses((prev) => prev.filter((id) => validIds.has(id)));
+                      }}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        fontSize: '0.78rem',
+                        fontWeight: 600,
+                        color: 'var(--primary)',
+                        cursor: 'pointer'
+                      }}
+                    >
+                      {hrmCampuses.length === campuses.length ? 'Clear all' : 'Select all'}
+                    </button>
+                  )}
+                </div>
+                <CheckboxGrid>
+                  {campuses.map((campus) => (
+                    <CheckboxLabel key={campus}>
+                      <input
+                        type="checkbox"
+                        checked={hrmCampuses.includes(campus)}
+                        onChange={() => handleHrmCampusToggle(campus)}
+                      />
+                      <span>{campus}</span>
+                    </CheckboxLabel>
+                  ))}
+                </CheckboxGrid>
+              </FormGroup>
+
+              {hrmCampuses.length > 0 && (
+                <FormGroup>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                    <Label>Courses (Departments)</Label>
+                    {courses.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const allSelected = hrmCourses.length === courses.length;
+                          setHrmCourses(allSelected ? [] : courses.map((c) => c._id));
+                        }}
+                        style={{
+                          background: 'none',
+                          border: 'none',
+                          padding: 0,
+                          fontSize: '0.78rem',
+                          fontWeight: 600,
+                          color: 'var(--primary)',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        {hrmCourses.length === courses.length ? 'Clear all' : 'Select all'}
+                      </button>
+                    )}
+                  </div>
+                  <CheckboxPanel>
+                    {courses.length === 0 ? (
+                      <span style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                        No active courses found for selected campuses.
+                      </span>
+                    ) : (
+                      courses.map((course) => (
+                        <CheckboxLabel key={course._id}>
+                          <input
+                            type="checkbox"
+                            checked={hrmCourses.includes(course._id)}
+                            onChange={() => handleHrmCourseToggle(course._id)}
+                          />
+                          <span>
+                            {course.department}
+                            {hrmCampuses.length > 1 && course.campus ? ` (${course.campus})` : ''}
+                          </span>
+                        </CheckboxLabel>
+                      ))
+                    )}
+                  </CheckboxPanel>
+                </FormGroup>
+              )}
+
+              <ButtonGroup>
+                <CancelButton type="button" onClick={() => setShowHrmModal(false)}>
+                  Cancel
+                </CancelButton>
+                <SubmitButton type="submit" disabled={!selectedHrmEmployee || hrmCampuses.length === 0 || hrmSubmitting}>
+                  {hrmSubmitting ? 'Creating...' : 'Create HRM Panel Member'}
                 </SubmitButton>
               </ButtonGroup>
             </Form>

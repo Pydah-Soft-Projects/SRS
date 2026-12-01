@@ -53,7 +53,7 @@ const NavigationBar = () => {
                 </Nav.Link>
                 <Nav.Link as={Link} to="/super-admin/candidates" className="d-flex align-items-center">
                   <FaUsers className="me-2" size={16} />
-                  Candidate Management
+                  Candidates
                 </Nav.Link>
                 <Nav.Link as={Link} to="/super-admin/tests" className="d-flex align-items-center">
                   <FaClipboardList className="me-2" size={16} />
@@ -93,12 +93,6 @@ const NavigationBar = () => {
                   <Nav.Link as={Link} to="/sub-admin/forms" className="d-flex align-items-center">
                     <FaFileAlt className="me-2" size={16} />
                     Forms
-                  </Nav.Link>
-                )}
-                {hasPermission('forms.manage') && (
-                  <Nav.Link as={Link} to="/sub-admin/submissions" className="d-flex align-items-center">
-                    <FaFileAlt className="me-2" size={16} />
-                    Submissions
                   </Nav.Link>
                 )}
                 {hasPermission('candidates.manage') && (

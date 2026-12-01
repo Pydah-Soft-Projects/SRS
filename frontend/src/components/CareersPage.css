@@ -290,6 +290,17 @@
   color: #ffffff;
 }
 
+.careers-apply-button.disabled,
+.careers-apply-button:disabled {
+  background: #94a3b8;
+  color: #ffffff;
+  cursor: not-allowed;
+  opacity: 0.8;
+  box-shadow: none;
+  transform: none;
+  border: none;
+}
+
 @media (max-width: 1024px) {
   .careers-job-list {
     grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));

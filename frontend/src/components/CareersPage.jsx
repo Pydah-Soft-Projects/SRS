@@ -5,8 +5,13 @@ import './CareersPage.css';
 
 const HERO_IMAGE = 'https://static.wixstatic.com/media/9d31c9_33551de5580a4b118328c6368cfe0c6f~mv2.jpg/v1/fill/w_1340,h_656,al_c,q_85,usm_0.66_1.00_0.01,enc_avif,quality_auto/9d31c9_33551de5580a4b118328c6368cfe0c6f~mv2.jpg';
 
-const CACHE_KEY = 'pydah_careers_openings_v2';
+const CACHE_KEY = 'pydah_careers_openings_v4';
 const CACHE_DURATION = 5 * 60 * 1000; // 5 minutes
+
+const filterVisibleForms = (items) =>
+  (Array.isArray(items) ? items : []).filter(
+    (form) => form && !form.isHidden && (form.isActive !== false || form.isClosed)
+  );
 
 // Load cached data immediately
 const loadCachedData = () => {
@@ -43,7 +48,10 @@ const CareersPage = () => {
   const cachedData = useMemo(() => loadCachedData(), []);
   const [forms, setForms] = useState(
     cachedData
-      ? { teaching: cachedData.teaching || [], nonTeaching: cachedData.nonTeaching || [] }
+      ? {
+          teaching: filterVisibleForms(cachedData.teaching),
+          nonTeaching: filterVisibleForms(cachedData.nonTeaching),
+        }
       : { teaching: [], nonTeaching: [] }
   );
   const [activeTab, setActiveTab] = useState('teaching');
@@ -55,8 +63,8 @@ const CareersPage = () => {
       try {
         const response = await api.get('/forms/public/active');
         const newForms = {
-          teaching: response.data?.teaching || [],
-          nonTeaching: response.data?.nonTeaching || []
+          teaching: filterVisibleForms(response.data?.teaching),
+          nonTeaching: filterVisibleForms(response.data?.nonTeaching)
         };
         setForms(newForms);
         saveToCache(newForms); // Cache the fresh data
@@ -176,16 +184,16 @@ const CareersPage = () => {
           <div className="careers-job-list">
             {currentForms.map((form) => {
               const subtitle = buildSubtitle(form);
-              const statusLabel = !form.isActive ? 'Hidden' : form.isClosed ? 'Closed' : 'Open';
+              const isClosed = Boolean(form.isClosed);
 
               return (
-                <article key={form.id} className={`careers-job ${form.isHidden ? 'careers-job-hidden' : ''}`}>
+                <article key={form.id} className={`careers-job ${isClosed ? 'careers-job-hidden' : ''}`}>
                   <div className="careers-job-info">
                     <div className="careers-job-title-row">
                       <h3>{form.title || form.position}</h3>
-                      {form.isHidden && (
-                        <span className={`careers-status-badge ${!form.isActive ? 'hidden' : 'closed'}`}>
-                          {statusLabel}
+                      {isClosed && (
+                        <span className="careers-status-badge closed">
+                          Closed
                         </span>
                       )}
                     </div>
@@ -205,12 +213,22 @@ const CareersPage = () => {
                     </div>
                   </div>
                   <div className="careers-job-actions">
-                    <Link
-                      className="careers-apply-button"
-                      to={`/form/${form.uniqueLink}`}
-                    >
-                      Apply Now
-                    </Link>
+                    {isClosed ? (
+                      <button
+                        type="button"
+                        className="careers-apply-button disabled"
+                        disabled
+                      >
+                        Closed
+                      </button>
+                    ) : (
+                      <Link
+                        className="careers-apply-button"
+                        to={`/form/${form.uniqueLink}`}
+                      >
+                        Apply Now
+                      </Link>
+                    )}
                   </div>
                 </article>
               );

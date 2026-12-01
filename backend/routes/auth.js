@@ -12,6 +12,23 @@ const { sendEmail } = require('../config/email');
 
 const router = express.Router();
 
+const resolveCampusList = (campus, campuses) => {
+  const list = [];
+  if (Array.isArray(campuses)) {
+    campuses.forEach((c) => {
+      const trimmed = String(c || '').trim();
+      if (trimmed) list.push(trimmed);
+    });
+  }
+  if (campus && typeof campus === 'string') {
+    campus.split(',').forEach((c) => {
+      const trimmed = c.trim();
+      if (trimmed) list.push(trimmed);
+    });
+  }
+  return [...new Set(list)];
+};
+
 const HRMS_URI = process.env.MONGODB_URI1 || 'mongodb+srv://teampydah:TeamPydah@teampydah.y4zj6wh.mongodb.net/hrms';
 const HRMS_DB  = 'hrms';
 
@@ -111,7 +128,7 @@ router.post('/register', authenticateToken, async (req, res) => {
       profile: req.body.profile
     });
 
-    const { name, email, password, role, profile, permissions, campus, courses } = req.body;
+    const { name, email, password, role, profile, permissions, campus, campuses, courses } = req.body;
 
     // Validate required fields
     if (!name || !email || !password) {
@@ -153,19 +170,22 @@ router.post('/register', authenticateToken, async (req, res) => {
     console.log('👤 [USER REGISTRATION] Creating user with cleaned profile:', cleanedProfile);
 
     // Validate courses if provided (for panel members)
+    const campusList = role === 'panel_member' ? resolveCampusList(campus, campuses) : [];
     let courseIds = [];
     if (role === 'panel_member' && courses && Array.isArray(courses) && courses.length > 0) {
-      // Validate that all course IDs exist and belong to the selected campus
-      const validCourses = await Course.find({ 
-        _id: { $in: courses },
-        campus: campus,
-        isActive: true 
-      });
-      
-      if (validCourses.length !== courses.length) {
-        return res.status(400).json({ message: 'One or more selected courses are invalid or do not belong to the selected campus' });
+      if (campusList.length === 0) {
+        return res.status(400).json({ message: 'At least one campus must be selected before assigning courses' });
       }
-      
+      const validCourses = await Course.find({
+        _id: { $in: courses },
+        campus: { $in: campusList },
+        isActive: true
+      });
+
+      if (validCourses.length !== courses.length) {
+        return res.status(400).json({ message: 'One or more selected courses are invalid or do not belong to the selected campuses' });
+      }
+
       courseIds = courses;
       console.log('👤 [USER REGISTRATION] Assigning courses to panel member:', courseIds);
     }
@@ -176,7 +196,10 @@ router.post('/register', authenticateToken, async (req, res) => {
       email,
       password,
       role: role || 'candidate',
-      campus: (role === 'sub_admin' || role === 'panel_member') ? (campus || undefined) : undefined,
+      campus: role === 'panel_member'
+        ? (campusList.join(', ') || undefined)
+        : (role === 'sub_admin' ? (campus || undefined) : undefined),
+      campuses: role === 'panel_member' && campusList.length > 0 ? campusList : undefined,
       courses: courseIds.length > 0 ? courseIds : undefined,
       profile: Object.keys(cleanedProfile).length > 0 ? cleanedProfile : undefined,
       permissions: role === 'sub_admin'
@@ -705,7 +728,7 @@ router.put('/panel-members/:userId', authenticateToken, requireSuperAdminOrPermi
       courses: req.body.courses
     });
 
-    const { name, email, password, profile, campus, courses } = req.body;
+    const { name, email, password, profile, campus, campuses, courses } = req.body;
 
     // Clean profile object - remove empty strings
     const cleanedProfile = profile ? Object.fromEntries(
@@ -744,27 +767,28 @@ router.put('/panel-members/:userId', authenticateToken, requireSuperAdminOrPermi
       user.profile = cleanedProfile;
     }
     
-    // Update campus if provided
-    if (campus !== undefined) {
-      user.campus = campus || undefined;
+    // Update campus / campuses if provided
+    let activeCampusList = resolveCampusList(user.campus, user.campuses);
+    if (campus !== undefined || campuses !== undefined) {
+      activeCampusList = resolveCampusList(campus, campuses);
+      user.campuses = activeCampusList;
+      user.campus = activeCampusList.length > 0 ? activeCampusList.join(', ') : undefined;
     }
-    
+
     // Update courses if provided
     if (courses !== undefined) {
       if (Array.isArray(courses) && courses.length > 0) {
-        // Validate that all course IDs exist and belong to the selected campus
-        const campusToCheck = campus !== undefined ? campus : user.campus;
-        if (campusToCheck) {
-          const validCourses = await Course.find({ 
+        if (activeCampusList.length > 0) {
+          const validCourses = await Course.find({
             _id: { $in: courses },
-            campus: campusToCheck,
-            isActive: true 
+            campus: { $in: activeCampusList },
+            isActive: true
           });
-          
+
           if (validCourses.length !== courses.length) {
-            return res.status(400).json({ message: 'One or more selected courses are invalid or do not belong to the selected campus' });
+            return res.status(400).json({ message: 'One or more selected courses are invalid or do not belong to the selected campuses' });
           }
-          
+
           user.courses = courses;
           console.log('👤 [PANEL MEMBER UPDATE] Assigning courses:', courses);
         } else {
@@ -833,6 +857,104 @@ router.delete('/panel-members/:userId', authenticateToken, requireSuperAdminOrPe
   } catch (error) {
     console.error('Panel member delete error:', error);
     res.status(500).json({ message: 'Server error deleting panel member' });
+  }
+});
+
+// Create HRM panel member (automatically creates user with role 'panel_member' linked to HRMS ID)
+router.post('/panel-members/hrms', authenticateToken, requireSuperAdminOrPermission('panel_members.manage'), async (req, res) => {
+  try {
+    const { employeeId, name, email, campus, campuses, courses, profile } = req.body;
+    const trimmedEmpId = employeeId ? String(employeeId).trim() : '';
+    const campusList = resolveCampusList(campus, campuses);
+
+    if (!trimmedEmpId) {
+      return res.status(400).json({ message: 'HRMS Employee ID is required' });
+    }
+    if (campusList.length === 0) {
+      return res.status(400).json({ message: 'At least one campus is required for panel members' });
+    }
+
+    let resolvedName = name ? String(name).trim() : '';
+    let resolvedEmail = email ? String(email).toLowerCase().trim() : '';
+    let resolvedProfile = profile && typeof profile === 'object' ? { ...profile } : {};
+
+    // Look up from HRMS if name or email was not provided
+    if (!resolvedName || !resolvedEmail) {
+      const db = await getHrmsDb();
+      const emp = await db.collection('employees').findOne({ emp_no: trimmedEmpId, is_active: true });
+      if (!emp) {
+        return res.status(404).json({ message: `No active HRMS employee found with ID "${trimmedEmpId}"` });
+      }
+      resolvedName = resolvedName || emp.employee_name || '';
+      resolvedEmail = resolvedEmail || (emp.email ? String(emp.email).toLowerCase().trim() : '');
+      if (!resolvedProfile.phone && emp.phone_number) {
+        resolvedProfile.phone = emp.phone_number;
+      }
+    }
+
+    if (!resolvedName || !resolvedEmail) {
+      return res.status(400).json({ message: 'Selected HRMS employee must have a name and email' });
+    }
+
+    const existingUser = await User.findOne({
+      $or: [
+        { email: resolvedEmail },
+        { employeeId: trimmedEmpId }
+      ]
+    });
+
+    if (existingUser) {
+      return res.status(400).json({ message: 'A user already exists with this HRMS ID or email' });
+    }
+
+    let courseIds = [];
+    if (courses && Array.isArray(courses) && courses.length > 0) {
+      const validCourses = await Course.find({
+        _id: { $in: courses },
+        campus: { $in: campusList },
+        isActive: true
+      });
+      if (validCourses.length !== courses.length) {
+        return res.status(400).json({ message: 'One or more selected courses are invalid or do not belong to the selected campuses' });
+      }
+      courseIds = courses;
+    }
+
+    const cleanedProfile = Object.fromEntries(
+      Object.entries(resolvedProfile).filter(([_, value]) => value !== '' && value !== null && value !== undefined)
+    );
+
+    const user = new User({
+      name: resolvedName,
+      email: resolvedEmail,
+      employeeId: trimmedEmpId,
+      role: 'panel_member',
+      campus: campusList.join(', '),
+      campuses: campusList,
+      courses: courseIds.length > 0 ? courseIds : undefined,
+      profile: Object.keys(cleanedProfile).length > 0 ? cleanedProfile : undefined
+    });
+
+    await user.save();
+
+    res.status(201).json({
+      message: 'HRM panel member created successfully',
+      panelMember: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        employeeId: user.employeeId,
+        role: user.role,
+        campus: user.campus,
+        campuses: user.campuses,
+        courses: user.courses,
+        profile: user.profile,
+        isActive: user.isActive
+      }
+    });
+  } catch (error) {
+    console.error('❌ [HRM PANEL MEMBER] Creation error:', error.message);
+    res.status(500).json({ message: 'Server error creating HRM panel member' });
   }
 });
 
@@ -1500,7 +1622,7 @@ router.delete('/roles/:roleId', authenticateToken, requireSuperAdmin, async (req
 
 // ─── HRMS Employee Search ───────────────────────────────────────────────────
 // Uses native MongoClient for a reliable secondary DB connection to HRMS
-router.get('/hrms/search-employees', authenticateToken, requireSuperAdmin, async (req, res) => {
+router.get('/hrms/search-employees', authenticateToken, requireSuperAdminOrPermission('panel_members.manage'), async (req, res) => {
   try {
     const { q } = req.query;
     if (!q || q.trim().length < 2) {

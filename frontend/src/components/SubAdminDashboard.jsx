@@ -57,7 +57,7 @@ const SubAdminDashboard = () => {
       <Routes>
         <Route index element={<Suspense fallback={dashFallback}><SubAdminOverview /></Suspense>} />
         <Route path="forms/*" element={guard('forms.manage', <Suspense fallback={tableFallback}><FormsManagement /></Suspense>)} />
-        <Route path="submissions/*" element={guard('forms.manage', <Suspense fallback={tableFallback}><FormSubmissions /></Suspense>)} />
+        <Route path="submissions/*" element={<Navigate to="/sub-admin/candidates" replace />} />
         <Route path="candidates/*" element={guard('candidates.manage', <Suspense fallback={tableFallback}><CandidateManagement /></Suspense>)} />
         <Route path="tests/*" element={guard('tests.manage', <Suspense fallback={tableFallback}><TestsManagement /></Suspense>)} />
         <Route path="test-results/*" element={guard('tests.manage', <Suspense fallback={tableFallback}><TestResults /></Suspense>)} />

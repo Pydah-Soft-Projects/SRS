@@ -36,11 +36,15 @@ const userSchema = new mongoose.Schema({
     type: String,
     trim: true,
     required: function() {
-      return this.role === 'panel_member';
+      return this.role === 'panel_member' && (!Array.isArray(this.campuses) || this.campuses.length === 0);
     }
     // Optional for sub_admin - if set, they will only see data for that campus
     // No enum restriction to allow renamed campuses (e.g., "Btech" -> "Engineering")
   },
+  campuses: [{
+    type: String,
+    trim: true
+  }],
   courses: [{
     type: mongoose.Schema.Types.ObjectId,
     ref: 'Course'

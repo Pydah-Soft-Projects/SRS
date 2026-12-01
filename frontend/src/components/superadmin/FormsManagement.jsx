@@ -509,6 +509,17 @@ const FormsManagement = () => {
         setToast({ type: 'danger', message: error.response?.data?.message || 'Failed to update form status' });
       }
     };
+
+    const handleDirectClosingDateChange = async (formId, newClosingDate) => {
+      if (!newClosingDate) return;
+      try {
+        await api.patch(`/forms/${formId}/closing-date`, { closingDate: newClosingDate });
+        setToast({ type: 'success', message: 'Closing date updated successfully!' });
+        fetchForms();
+      } catch (error) {
+        setToast({ type: 'danger', message: error.response?.data?.message || 'Failed to update closing date' });
+      }
+    };
   
     const handleShowQRCode = async (form) => {
       try {
@@ -631,19 +642,20 @@ const FormsManagement = () => {
             </Card.Header>
             <Card.Body style={{ padding: '0.75rem' }}>
               {loading ? (
-                <SkeletonLoader loading={true} variant="table" rows={6} columns="1.5fr 1.5fr 1fr 1fr 1fr 1fr 1.2fr" />
+                <SkeletonLoader loading={true} variant="table" rows={6} columns="1.5fr 1.4fr 1fr 0.9fr 0.8fr 0.9fr 0.9fr 1.2fr" />
               ) : (
                 <div style={{ width: '100%', overflowX: 'auto' }}>
                   <Table striped hover size="sm" style={{ marginBottom: 0, width: '100%', verticalAlign: 'middle', borderCollapse: 'collapse' }}>
                     <thead style={{ background: 'var(--primary-light)', borderBottom: '2px solid var(--border)' }}>
                       <tr>
-                        <th style={{ width: '24%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.6rem' }}>Title</th>
-                        <th style={{ width: '20%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.6rem' }}>Position/Department</th>
-                        <th style={{ width: '18%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.6rem' }}>Type</th>
-                        <th style={{ width: '9%', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem' }}>Submissions</th>
+                        <th style={{ width: '21%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.6rem' }}>Title</th>
+                        <th style={{ width: '18%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.6rem' }}>Position/Department</th>
+                        <th style={{ width: '16%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.6rem' }}>Type</th>
+                        <th style={{ width: '8%', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem' }}>Submissions</th>
                         <th style={{ width: '8%', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem' }}>Status</th>
                         <th style={{ width: '8%', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem' }}>Created</th>
-                        <th style={{ width: '13%', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem' }}>Actions</th>
+                        <th style={{ width: '9%', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem' }}>Closing Date</th>
+                        <th style={{ width: '12%', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -688,6 +700,27 @@ const FormsManagement = () => {
                           </td>
                           <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.4rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
                             {new Date(form.createdAt).toLocaleDateString()}
+                          </td>
+                          <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.4rem', fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                            {canWrite && form.formType === 'candidate_profile' ? (
+                              <Form.Control
+                                type="date"
+                                size="sm"
+                                value={form.closingDate ? new Date(form.closingDate).toISOString().split('T')[0] : ''}
+                                onChange={(e) => handleDirectClosingDateChange(form._id, e.target.value)}
+                                title="Change Closing Date"
+                                style={{
+                                  fontSize: '0.78rem',
+                                  padding: '0.2rem 0.4rem',
+                                  minWidth: '125px',
+                                  margin: '0 auto',
+                                  borderRadius: '6px',
+                                  border: '1px solid var(--border)'
+                                }}
+                              />
+                            ) : (
+                              form.closingDate ? new Date(form.closingDate).toLocaleDateString() : '—'
+                            )}
                           </td>
                           <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.4rem' }}>
                             <div className="d-flex gap-1 justify-content-center align-items-center">

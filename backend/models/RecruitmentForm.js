@@ -133,14 +133,20 @@ recruitmentFormSchema.index({ formType: 1, isActive: 1, formCategory: 1, closing
 recruitmentFormSchema.index({ formType: 1, isActive: 1, formCategory: 1 });
 recruitmentFormSchema.index({ uniqueLink: 1 });
 
+const getStartOfToday = () => {
+  const start = new Date();
+  start.setHours(0, 0, 0, 0);
+  return start;
+};
+
 // Generate unique link before saving
 recruitmentFormSchema.pre('save', function(next) {
   if (!this.uniqueLink) {
     this.uniqueLink = `form_${this.formType}_${this._id}_${Date.now()}`;
   }
   
-  // Auto-disable form if closing date has passed
-  if (this.closingDate && new Date(this.closingDate) < new Date() && this.isActive) {
+  // Auto-disable form if closing date has passed (before today)
+  if (this.closingDate && new Date(this.closingDate) < getStartOfToday() && this.isActive) {
     this.isActive = false;
   }
   
@@ -149,10 +155,10 @@ recruitmentFormSchema.pre('save', function(next) {
 
 // Check and update form status based on closing date (static method for periodic checks)
 recruitmentFormSchema.statics.checkClosingDates = async function() {
-  const now = new Date();
+  const startOfToday = getStartOfToday();
   const result = await this.updateMany(
     {
-      closingDate: { $lt: now },
+      closingDate: { $lt: startOfToday },
       isActive: true,
       formType: 'candidate_profile'
     },
