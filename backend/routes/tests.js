@@ -12,6 +12,7 @@ const Candidate = require('../models/Candidate');
 const User = require('../models/User');
 const QuestionBank = require('../models/QuestionBank');
 const QuestionTopic = require('../models/QuestionTopic');
+const TestSettings = require('../models/TestSettings');
 const PreviousPaper = require('../models/PreviousPaper');
 const Interview = require('../models/Interview');
 const NotificationSettings = require('../models/NotificationSettings');
@@ -709,10 +710,108 @@ This is an automated message from the Staff Recruitment System.
   }
 });
 
+// Test Settings (Campus & Course wise duration, passing %, cutoff %)
+router.get('/settings', authenticateToken, requireSuperAdminOrPermission('tests.manage'), async (req, res) => {
+  try {
+    const { campus, department } = req.query;
+    const settings = await TestSettings.find({}).sort({ campus: 1, department: 1 }).lean();
+
+    let resolved = { duration: 60, passingPercentage: 50, cutoffPercentage: 60 };
+    if (campus || department) {
+      const c = campus && campus !== 'all' ? String(campus).trim() : '';
+      const d = department && department !== 'all' ? String(department).trim() : '';
+      const exact = settings.find((s) => (s.campus || '') === c && (s.department || '') === d);
+      const campusDefault = c ? settings.find((s) => (s.campus || '') === c && !(s.department || '')) : null;
+      const globalDefault = settings.find((s) => !(s.campus || '') && !(s.department || ''));
+      const matched = exact || campusDefault || globalDefault;
+      if (matched) {
+        resolved = {
+          duration: matched.duration,
+          passingPercentage: matched.passingPercentage,
+          cutoffPercentage: matched.cutoffPercentage
+        };
+      }
+    }
+
+    res.json({ settings, resolved });
+  } catch (error) {
+    console.error('Test settings fetch error:', error);
+    res.status(500).json({ message: 'Server error fetching test settings' });
+  }
+});
+
+router.put('/settings', authenticateToken, requireSuperAdminOrPermission('tests.manage'), async (req, res) => {
+  try {
+    const { campus = '', department = '', departments, duration, passingPercentage, cutoffPercentage } = req.body;
+    const normalizedCampus = String(campus || '').trim();
+
+    const numericDuration = Number(duration);
+    const numericPassing = Number(passingPercentage);
+    const numericCutoff = Number(cutoffPercentage);
+
+    if (!Number.isFinite(numericDuration) || numericDuration < 5 || numericDuration > 360) {
+      return res.status(400).json({ message: 'Duration must be between 5 and 360 minutes' });
+    }
+    if (!Number.isFinite(numericPassing) || numericPassing < 0 || numericPassing > 100) {
+      return res.status(400).json({ message: 'Passing % must be between 0 and 100' });
+    }
+    if (!Number.isFinite(numericCutoff) || numericCutoff < 0 || numericCutoff > 100) {
+      return res.status(400).json({ message: 'Cutoff % must be between 0 and 100' });
+    }
+
+    const targetDepartments = normalizedCampus
+      ? (Array.isArray(departments) && departments.length > 0
+          ? [...new Set(departments.map((d) => String(d || '').trim()).filter(Boolean))]
+          : [String(department || '').trim()])
+      : [''];
+
+    const savedSettings = await Promise.all(
+      targetDepartments.map((dept) =>
+        TestSettings.findOneAndUpdate(
+          { campus: normalizedCampus, department: dept },
+          {
+            $set: {
+              campus: normalizedCampus,
+              department: dept,
+              duration: numericDuration,
+              passingPercentage: numericPassing,
+              cutoffPercentage: numericCutoff,
+              updatedBy: req.user._id
+            }
+          },
+          { new: true, upsert: true, runValidators: true }
+        )
+      )
+    );
+
+    res.json({
+      message: 'Test settings saved successfully',
+      setting: savedSettings[0],
+      settings: savedSettings
+    });
+  } catch (error) {
+    console.error('Test settings save error:', error);
+    res.status(500).json({ message: 'Server error saving test settings' });
+  }
+});
+
+router.delete('/settings/:settingId', authenticateToken, requireSuperAdminOrPermission('tests.manage'), async (req, res) => {
+  try {
+    const deleted = await TestSettings.findByIdAndDelete(req.params.settingId);
+    if (!deleted) {
+      return res.status(404).json({ message: 'Test setting not found' });
+    }
+    res.json({ message: 'Test setting deleted successfully' });
+  } catch (error) {
+    console.error('Test settings delete error:', error);
+    res.status(500).json({ message: 'Server error deleting test setting' });
+  }
+});
+
 // Question Topics & Bank (Super Admin or permitted Sub Admin)
 router.get('/topics', authenticateToken, requireSuperAdminOrPermission('tests.manage'), async (req, res) => {
   try {
-    const { category, includeInactive, includeCounts } = req.query;
+    const { category, campus, department, includeInactive, includeCounts } = req.query;
     const filter = {};
 
     if (category) {
@@ -723,12 +822,46 @@ router.get('/topics', authenticateToken, requireSuperAdminOrPermission('tests.ma
       filter.isActive = true;
     }
 
+    const hasCampusFilter = Boolean(campus && campus !== 'all');
+    const hasDeptFilter = Boolean(department && department !== 'all');
+
+    if (hasCampusFilter || hasDeptFilter) {
+      const qMatch = { isActive: true };
+      if (hasCampusFilter) qMatch.campus = campus;
+      if (hasDeptFilter) qMatch.department = department;
+
+      const matchingQuestionTopicIds = await QuestionBank.distinct('topic', qMatch);
+
+      const orConditions = [];
+      if (hasCampusFilter && hasDeptFilter) {
+        orConditions.push({ campus, department });
+      } else if (hasCampusFilter) {
+        orConditions.push({ campus });
+      } else if (hasDeptFilter) {
+        orConditions.push({ department });
+      }
+
+      if (matchingQuestionTopicIds.length > 0) {
+        orConditions.push({ _id: { $in: matchingQuestionTopicIds } });
+      }
+
+      filter.$or = orConditions;
+    }
+
     const topics = await QuestionTopic.find(filter).sort({ name: 1 }).lean();
 
     if (includeCounts === 'true' && topics.length > 0) {
       const topicIds = topics.map(topic => topic._id);
+      const countMatch = { topic: { $in: topicIds }, isActive: true };
+      if (campus && campus !== 'all') {
+        countMatch.campus = campus;
+      }
+      if (department && department !== 'all') {
+        countMatch.department = department;
+      }
+
       const counts = await QuestionBank.aggregate([
-        { $match: { topic: { $in: topicIds }, isActive: true } },
+        { $match: countMatch },
         { $group: { _id: '$topic', count: { $sum: 1 } } }
       ]);
 
@@ -747,24 +880,31 @@ router.get('/topics', authenticateToken, requireSuperAdminOrPermission('tests.ma
 
 router.post('/topics', authenticateToken, requireSuperAdminOrPermission('tests.manage'), async (req, res) => {
   try {
-    const { name, category, description } = req.body;
+    const { name, category, campus, department, description } = req.body;
 
     if (!name || !category) {
       return res.status(400).json({ message: 'Name and category are required' });
     }
 
+    const resolvedCampus = campus ? String(campus).trim() : '';
+    const resolvedDepartment = department ? String(department).trim() : '';
+
     const existing = await QuestionTopic.findOne({
-      name: { $regex: `^${name}$`, $options: 'i' },
-      category
+      name: { $regex: `^${name.trim()}$`, $options: 'i' },
+      category,
+      campus: resolvedCampus,
+      department: resolvedDepartment
     });
 
     if (existing) {
-      return res.status(400).json({ message: 'Topic already exists for this category' });
+      return res.status(400).json({ message: 'Topic already exists for this category, campus, and course' });
     }
 
     const topic = new QuestionTopic({
       name: name.trim(),
       category,
+      campus: resolvedCampus,
+      department: resolvedDepartment,
       description: description?.trim() || undefined,
       createdBy: req.user._id
     });
@@ -779,29 +919,49 @@ router.post('/topics', authenticateToken, requireSuperAdminOrPermission('tests.m
 
 router.put('/topics/:topicId', authenticateToken, requireSuperAdminOrPermission('tests.manage'), async (req, res) => {
   try {
-    const { name, description, category, isActive } = req.body;
+    const { name, description, category, campus, department, isActive } = req.body;
     const topic = await QuestionTopic.findById(req.params.topicId);
 
     if (!topic) {
       return res.status(404).json({ message: 'Topic not found' });
     }
 
-    if (name !== undefined && name.trim() !== '' && name.trim().toLowerCase() !== topic.name.toLowerCase()) {
+    const nextCategory = category || topic.category;
+    const nextCampus = campus !== undefined ? String(campus || '').trim() : (topic.campus || '');
+    const nextDepartment = department !== undefined ? String(department || '').trim() : (topic.department || '');
+
+    if (
+      (name !== undefined && name.trim() !== '' && name.trim().toLowerCase() !== topic.name.toLowerCase()) ||
+      nextCategory !== topic.category ||
+      nextCampus !== (topic.campus || '') ||
+      nextDepartment !== (topic.department || '')
+    ) {
+      const targetName = (name !== undefined && name.trim() !== '') ? name.trim() : topic.name;
       const duplicate = await QuestionTopic.findOne({
         _id: { $ne: topic._id },
-        name: { $regex: `^${name}$`, $options: 'i' },
-        category: category || topic.category
+        name: { $regex: `^${targetName}$`, $options: 'i' },
+        category: nextCategory,
+        campus: nextCampus,
+        department: nextDepartment
       });
 
       if (duplicate) {
-        return res.status(400).json({ message: 'Another topic with the same name exists in this category' });
+        return res.status(400).json({ message: 'Another topic with the same name exists in this category, campus, and course' });
       }
 
-      topic.name = name.trim();
+      topic.name = targetName;
     }
 
     if (category && category !== topic.category) {
       topic.category = category;
+    }
+
+    if (campus !== undefined) {
+      topic.campus = nextCampus;
+    }
+
+    if (department !== undefined) {
+      topic.department = nextDepartment;
     }
 
     if (description !== undefined) {
@@ -1224,15 +1384,16 @@ router.post('/questions/bulk-upload', authenticateToken, requireSuperAdminOrPerm
     }
 
     // Extract form data
-    const { campus, department, category, topicId, newTopicName, set } = req.body;
+    const { campus: rawCampus, department: rawDepartment, category: rawCategory, topicId, newTopicName, set } = req.body;
 
-    // Validate required fields
-    if (!campus || !department || !category) {
+    // Validate required fields (campus & department are optional when uploading directly to an existing topicId)
+    if (!topicId && (!rawCampus || !rawDepartment || !rawCategory)) {
       return res.status(400).json({ message: 'Campus, department, and category are required' });
     }
 
     // Handle topic creation or selection (topic is optional)
     let effectiveTopic = null;
+    let category = rawCategory;
     if (newTopicName && newTopicName.trim()) {
       // Create new topic
       const existingTopic = await QuestionTopic.findOne({
@@ -1246,6 +1407,8 @@ router.post('/questions/bulk-upload', authenticateToken, requireSuperAdminOrPerm
         const newTopic = new QuestionTopic({
           name: newTopicName.trim(),
           category,
+          campus: rawCampus ? String(rawCampus).trim() : '',
+          department: rawDepartment ? String(rawDepartment).trim() : '',
           createdBy: req.user._id
         });
         await newTopic.save();
@@ -1260,10 +1423,14 @@ router.post('/questions/bulk-upload', authenticateToken, requireSuperAdminOrPerm
       if (!effectiveTopic.isActive) {
         return res.status(400).json({ message: 'Selected topic is not active' });
       }
-      if (effectiveTopic.category !== category) {
+      if (!category) {
+        category = effectiveTopic.category;
+      } else if (effectiveTopic.category !== category) {
         return res.status(400).json({ message: 'Selected topic category does not match the provided category' });
       }
     }
+    const campus = (rawCampus && String(rawCampus).trim()) || effectiveTopic?.campus || '';
+    const department = (rawDepartment && String(rawDepartment).trim()) || effectiveTopic?.department || '';
     // If no topic provided, effectiveTopic remains null (topic is optional)
 
     uploadedFilePath = req.file.path;
@@ -2081,10 +2248,10 @@ router.post('/questions/bulk-upload-word', authenticateToken, requireSuperAdminO
     }
 
     // Extract form data
-    const { campus, department, category, topicId, newTopicName, set } = req.body;
+    const { campus: rawCampus, department: rawDepartment, category: rawCategory, topicId, newTopicName, set } = req.body;
 
-    // Validate required fields
-    if (!campus || !department || !category) {
+    // Validate required fields (campus & department are optional when uploading directly to an existing topicId)
+    if (!topicId && (!rawCampus || !rawDepartment || !rawCategory)) {
       return res.status(400).json({ message: 'Campus, department, and category are required' });
     }
 
@@ -2097,7 +2264,7 @@ router.post('/questions/bulk-upload-word', authenticateToken, requireSuperAdminO
     uploadedFilePath = req.file.path;
     console.log('\n📤 [UPLOAD] Word document upload request received');
     console.log(`📄 [UPLOAD] File: ${req.file.originalname}, Size: ${req.file.size} bytes`);
-    console.log(`📋 [UPLOAD] Campus: ${campus}, Department: ${department}, Category: ${category}`);
+    console.log(`📋 [UPLOAD] Campus: ${rawCampus || 'topic-default'}, Department: ${rawDepartment || 'topic-default'}, Category: ${rawCategory || 'topic-default'}`);
 
     // Extract text from Word document
     let textContent;
@@ -2121,6 +2288,7 @@ router.post('/questions/bulk-upload-word', authenticateToken, requireSuperAdminO
 
     // Handle topic creation or selection (topic is optional)
     let effectiveTopic = null;
+    let category = rawCategory;
     console.log('🏷️ [UPLOAD] Processing topic...');
     if (newTopicName && newTopicName.trim()) {
       console.log(`   📝 [TOPIC] Creating/finding topic: "${newTopicName}"`);
@@ -2137,6 +2305,8 @@ router.post('/questions/bulk-upload-word', authenticateToken, requireSuperAdminO
         const newTopic = new QuestionTopic({
           name: newTopicName.trim(),
           category,
+          campus: rawCampus ? String(rawCampus).trim() : '',
+          department: rawDepartment ? String(rawDepartment).trim() : '',
           createdBy: req.user._id
         });
         await newTopic.save();
@@ -2153,11 +2323,15 @@ router.post('/questions/bulk-upload-word', authenticateToken, requireSuperAdminO
       if (!effectiveTopic.isActive) {
         return res.status(400).json({ message: 'Selected topic is not active' });
       }
-      if (effectiveTopic.category !== category) {
+      if (!category) {
+        category = effectiveTopic.category;
+      } else if (effectiveTopic.category !== category) {
         return res.status(400).json({ message: 'Selected topic category does not match the provided category' });
       }
       console.log(`   ✅ [TOPIC] Using topic: ${effectiveTopic.name}`);
     }
+    const campus = (rawCampus && String(rawCampus).trim()) || effectiveTopic?.campus || '';
+    const department = (rawDepartment && String(rawDepartment).trim()) || effectiveTopic?.department || '';
 
     // If no topic provided, create or find a default topic based on category and department
     // Include set in topic name if set is provided

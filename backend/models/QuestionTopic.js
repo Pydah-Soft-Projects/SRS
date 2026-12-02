@@ -11,6 +11,16 @@ const questionTopicSchema = new mongoose.Schema({
     enum: ['teaching', 'non_teaching'],
     required: true
   },
+  campus: {
+    type: String,
+    trim: true,
+    default: ''
+  },
+  department: {
+    type: String,
+    trim: true,
+    default: ''
+  },
   description: {
     type: String,
     trim: true
@@ -27,7 +37,7 @@ const questionTopicSchema = new mongoose.Schema({
   timestamps: true
 });
 
-questionTopicSchema.index({ name: 1, category: 1 }, { unique: true });
+questionTopicSchema.index({ name: 1, category: 1, campus: 1, department: 1 }, { unique: true });
 
 module.exports = mongoose.model('QuestionTopic', questionTopicSchema);
 

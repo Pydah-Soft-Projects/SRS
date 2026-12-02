@@ -78,7 +78,26 @@ const TestsManagement = () => {
   const [topicsLoading, setTopicsLoading] = useState(false);
   const [topicModalVisible, setTopicModalVisible] = useState(false);
   const [topicSaving, setTopicSaving] = useState(false);
-  const [topicForm, setTopicForm] = useState({ id: null, name: '', category: 'teaching', description: '', isActive: true });
+  const [topicForm, setTopicForm] = useState({ id: null, name: '', category: 'teaching', campus: '', department: '', description: '', isActive: true });
+  const [topicCourses, setTopicCourses] = useState([]);
+  const [topicCampusFilter, setTopicCampusFilter] = useState('all');
+  const [topicDepartmentFilter, setTopicDepartmentFilter] = useState('all');
+  const [inlineTopicForm, setInlineTopicForm] = useState({ name: '', category: 'teaching', description: '' });
+  const [inlineTopicSaving, setInlineTopicSaving] = useState(false);
+  const [selectedTopicForQuestions, setSelectedTopicForQuestions] = useState(null);
+  const [topicQuestions, setTopicQuestions] = useState([]);
+  const [topicQuestionsLoading, setTopicQuestionsLoading] = useState(false);
+  const [topicCategoryFilter, setTopicCategoryFilter] = useState('teaching');
+  const [testSettingsList, setTestSettingsList] = useState([]);
+  const [testSettingsLoading, setTestSettingsLoading] = useState(false);
+  const [testSettingsSaving, setTestSettingsSaving] = useState(false);
+  const [settingsForm, setSettingsForm] = useState({
+    campus: '',
+    departments: [],
+    duration: 60,
+    passingPercentage: 50,
+    cutoffPercentage: 60
+  });
 
   const [questionFilters, setQuestionFilters] = useState({ 
     campus: 'all', 
@@ -703,7 +722,7 @@ const TestsManagement = () => {
   useEffect(() => {
     const bootstrap = async () => {
       try {
-        await Promise.all([fetchTopics(), fetchCandidates()]);
+        await Promise.all([fetchTopics(), fetchCandidates(), fetchTopicCourses(), fetchTestSettings()]);
       } catch (error) {
         console.error('Initial load error', error);
       } finally {
@@ -712,15 +731,88 @@ const TestsManagement = () => {
     };
 
     bootstrap();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const fetchTopics = async () => {
+  const fetchTopicCourses = async () => {
+    try {
+      const response = await api.get('/courses');
+      setTopicCourses(response.data.courses || []);
+    } catch (error) {
+      console.error('Error fetching courses for topic library:', error);
+    }
+  };
+
+  const fetchTestSettings = async () => {
+    setTestSettingsLoading(true);
+    try {
+      const response = await api.get('/tests/settings');
+      setTestSettingsList(response.data.settings || []);
+    } catch (error) {
+      console.error('Error fetching test settings:', error);
+    } finally {
+      setTestSettingsLoading(false);
+    }
+  };
+
+  const resolveSettingsForCampusCourse = useCallback((campus = '', department = '') => {
+    const c = campus ? String(campus).trim() : '';
+    const d = department ? String(department).trim() : '';
+    const exact = testSettingsList.find((s) => (s.campus || '') === c && (s.department || '') === d);
+    const campusDefault = c ? testSettingsList.find((s) => (s.campus || '') === c && !(s.department || '')) : null;
+    const globalDefault = testSettingsList.find((s) => !(s.campus || '') && !(s.department || ''));
+    const matched = exact || campusDefault || globalDefault;
+    return matched
+      ? {
+          duration: matched.duration,
+          passingPercentage: matched.passingPercentage,
+          cutoffPercentage: matched.cutoffPercentage
+        }
+      : { duration: 60, passingPercentage: 50, cutoffPercentage: 60 };
+  }, [testSettingsList]);
+
+  const handleSaveTestSettings = async (event) => {
+    event.preventDefault();
+    setTestSettingsSaving(true);
+    try {
+      await api.put('/tests/settings', {
+        campus: settingsForm.campus || '',
+        departments: settingsForm.campus ? settingsForm.departments : [],
+        duration: Number(settingsForm.duration),
+        passingPercentage: Number(settingsForm.passingPercentage),
+        cutoffPercentage: Number(settingsForm.cutoffPercentage)
+      });
+      setToast({ type: 'success', message: 'Test settings saved successfully.' });
+      await fetchTestSettings();
+    } catch (error) {
+      setToast({ type: 'danger', message: error.response?.data?.message || 'Unable to save test settings.' });
+    } finally {
+      setTestSettingsSaving(false);
+    }
+  };
+
+  const handleDeleteTestSetting = async (settingId) => {
+    if (!window.confirm('Delete this saved test setting?')) return;
+    try {
+      await api.delete(`/tests/settings/${settingId}`);
+      setToast({ type: 'success', message: 'Test setting deleted.' });
+      await fetchTestSettings();
+    } catch (error) {
+      setToast({ type: 'danger', message: error.response?.data?.message || 'Unable to delete test setting.' });
+    }
+  };
+
+  const fetchTopics = useCallback(async (campusOverride, departmentOverride) => {
     setTopicsLoading(true);
     try {
+      const campusParam = campusOverride !== undefined ? campusOverride : topicCampusFilter;
+      const deptParam = departmentOverride !== undefined ? departmentOverride : topicDepartmentFilter;
       const response = await api.get('/tests/topics', {
         params: {
           includeInactive: true,
-          includeCounts: true
+          includeCounts: true,
+          ...(campusParam && campusParam !== 'all' ? { campus: campusParam } : {}),
+          ...(deptParam && deptParam !== 'all' ? { department: deptParam } : {})
         }
       });
       setTopics(response.data.topics || []);
@@ -730,7 +822,42 @@ const TestsManagement = () => {
     } finally {
       setTopicsLoading(false);
     }
-  };
+  }, [topicCampusFilter, topicDepartmentFilter]);
+
+  const fetchQuestionsForTopic = useCallback(async (topic, campusOverride, departmentOverride) => {
+    if (!topic?._id) return;
+    setSelectedTopicForQuestions(topic);
+    setTopicQuestionsLoading(true);
+    try {
+      const campusParam = campusOverride !== undefined ? campusOverride : topicCampusFilter;
+      const deptParam = departmentOverride !== undefined ? departmentOverride : topicDepartmentFilter;
+      const response = await api.get('/tests/questions', {
+        params: {
+          topicId: topic._id,
+          ...(campusParam && campusParam !== 'all' ? { campus: campusParam } : {}),
+          ...(deptParam && deptParam !== 'all' ? { department: deptParam } : {}),
+          limit: 100
+        }
+      });
+      setTopicQuestions(response.data.questions || []);
+    } catch (error) {
+      console.error('Error fetching topic questions:', error);
+      setToast({ type: 'danger', message: 'Unable to load questions for this topic.' });
+      setTopicQuestions([]);
+    } finally {
+      setTopicQuestionsLoading(false);
+    }
+  }, [topicCampusFilter, topicDepartmentFilter]);
+
+  useEffect(() => {
+    if (activeTab === 'topics') {
+      fetchTopics(topicCampusFilter, topicDepartmentFilter);
+      if (selectedTopicForQuestions) {
+        fetchQuestionsForTopic(selectedTopicForQuestions, topicCampusFilter, topicDepartmentFilter);
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeTab, topicCampusFilter, topicDepartmentFilter]);
 
   const fetchBulkDepartments = async (campus) => {
     if (!campus) {
@@ -914,7 +1041,15 @@ const TestsManagement = () => {
   };
 
   const resetTopicForm = () => {
-    setTopicForm({ id: null, name: '', category: 'teaching', description: '', isActive: true });
+    setTopicForm({
+      id: null,
+      name: '',
+      category: 'teaching',
+      campus: topicCampusFilter !== 'all' ? topicCampusFilter : '',
+      department: topicDepartmentFilter !== 'all' ? topicDepartmentFilter : '',
+      description: '',
+      isActive: true
+    });
   };
 
   const openTopicModal = (topic = null) => {
@@ -923,6 +1058,8 @@ const TestsManagement = () => {
         id: topic._id,
         name: topic.name,
         category: topic.category,
+        campus: topic.campus || '',
+        department: topic.department || '',
         description: topic.description || '',
         isActive: topic.isActive
       });
@@ -947,6 +1084,8 @@ const TestsManagement = () => {
       const payload = {
         name: topicForm.name?.trim(),
         category: topicForm.category,
+        campus: topicForm.campus || '',
+        department: topicForm.department || '',
         description: topicForm.description?.trim() || undefined,
         isActive: topicForm.isActive
       };
@@ -973,6 +1112,34 @@ const TestsManagement = () => {
       setToast({ type: 'danger', message });
     } finally {
       setTopicSaving(false);
+    }
+  };
+
+  const handleInlineTopicCreate = async (event) => {
+    event.preventDefault();
+    const trimmedName = inlineTopicForm.name?.trim();
+    if (!trimmedName) {
+      setToast({ type: 'danger', message: 'Topic name is required.' });
+      return;
+    }
+
+    setInlineTopicSaving(true);
+    try {
+      await api.post('/tests/topics', {
+        name: trimmedName,
+        category: inlineTopicForm.category,
+        campus: topicCampusFilter !== 'all' ? topicCampusFilter : '',
+        department: topicDepartmentFilter !== 'all' ? topicDepartmentFilter : '',
+        description: inlineTopicForm.description?.trim() || undefined
+      });
+      setToast({ type: 'success', message: `Topic "${trimmedName}" created successfully.` });
+      setInlineTopicForm((prev) => ({ ...prev, name: '', description: '' }));
+      await fetchTopics();
+    } catch (error) {
+      const message = error.response?.data?.message || 'Unable to create topic.';
+      setToast({ type: 'danger', message });
+    } finally {
+      setInlineTopicSaving(false);
     }
   };
 
@@ -1079,6 +1246,9 @@ const TestsManagement = () => {
       setEditingQuestionId(null);
       fetchQuestions();
       fetchTopics();
+      if (selectedTopicForQuestions) {
+        fetchQuestionsForTopic(selectedTopicForQuestions);
+      }
       setQuestionModalVisible(false);
     } catch (error) {
       console.error('Question save error:', error);
@@ -1436,6 +1606,44 @@ const TestsManagement = () => {
     }
   };
 
+  const topicCampusOptions = useMemo(() => {
+    const set = new Set();
+    topicCourses.forEach((c) => {
+      if (c.isActive !== false && c.campus) set.add(c.campus);
+    });
+    return Array.from(set).sort();
+  }, [topicCourses]);
+
+  const topicDepartmentOptions = useMemo(() => {
+    const set = new Set();
+    topicCourses.forEach((c) => {
+      if (c.isActive === false) return;
+      if (topicCampusFilter !== 'all' && c.campus !== topicCampusFilter) return;
+      if (c.department) set.add(c.department);
+    });
+    return Array.from(set).sort();
+  }, [topicCourses, topicCampusFilter]);
+
+  const topicModalDepartmentOptions = useMemo(() => {
+    const set = new Set();
+    topicCourses.forEach((c) => {
+      if (c.isActive === false) return;
+      if (topicForm.campus && c.campus !== topicForm.campus) return;
+      if (c.department) set.add(c.department);
+    });
+    return Array.from(set).sort();
+  }, [topicCourses, topicForm.campus]);
+
+  const settingsDepartmentOptions = useMemo(() => {
+    const set = new Set();
+    topicCourses.forEach((c) => {
+      if (c.isActive === false) return;
+      if (settingsForm.campus && c.campus !== settingsForm.campus) return;
+      if (c.department) set.add(c.department);
+    });
+    return Array.from(set).sort();
+  }, [topicCourses, settingsForm.campus]);
+
   const topicsByCategory = useMemo(() => {
     return topics.reduce((acc, topic) => {
       if (!acc[topic.category]) {
@@ -1480,7 +1688,7 @@ const TestsManagement = () => {
     return activeTopicOptions;
   }, [builderFilterOptions.topics, activeTopicOptions]);
 
-  // Fetch builder filter options when candidate is selected
+  // Fetch builder filter options & apply saved campus/course test settings when candidate is selected
   useEffect(() => {
     if (builderModalVisible && builderState.candidateId) {
       const candidate = candidates.find(c => c._id === builderState.candidateId);
@@ -1488,6 +1696,13 @@ const TestsManagement = () => {
         const form = candidate.form;
         const campus = (typeof form === 'object' && form.campus) ? form.campus : null;
         const department = (typeof form === 'object' && form.department) ? form.department : null;
+        const resolved = resolveSettingsForCampusCourse(campus || '', department || '');
+        setBuilderState(prev => ({
+          ...prev,
+          duration: resolved.duration,
+          passingPercentage: resolved.passingPercentage,
+          cutoffPercentage: resolved.cutoffPercentage
+        }));
         if (campus) {
           fetchBuilderFilterOptions(campus, department);
         } else {
@@ -1499,7 +1714,7 @@ const TestsManagement = () => {
     } else if (builderModalVisible && !builderState.candidateId) {
       setBuilderFilterOptions({ campuses: [], departments: [], sets: [], topics: [] });
     }
-  }, [builderModalVisible, builderState.candidateId, candidates, fetchBuilderFilterOptions]);
+  }, [builderModalVisible, builderState.candidateId, candidates, fetchBuilderFilterOptions, resolveSettingsForCampusCourse]);
 
   const categoryCounts = useMemo(() => {
     const counts = { teaching: 0, non_teaching: 0 };
@@ -2375,218 +2590,841 @@ const TestsManagement = () => {
         </Tab>
 
         <Tab eventKey="topics" title="Topic Library">
-          <Row className="mb-3 align-items-center">
-            <Col className="d-flex justify-content-between align-items-center">
-              <div>
-                <h5 className="mb-1" style={{ fontWeight: '700', color: 'var(--primary-hover)', letterSpacing: '-0.01em' }}>Reusable Question Topics</h5>
-                <span className="text-muted" style={{ fontSize: '0.85rem' }}>Organise MCQ templates by department & stream</span>
-              </div>
-              <Button 
-                onClick={() => openTopicModal()}
-                style={{ 
-                  borderRadius: '8px',
-                  background: 'linear-gradient(135deg, var(--primary) 0%, var(--primary) 100%)',
-                  border: 'none',
-                  fontWeight: '600',
-                  fontSize: '0.875rem',
-                  padding: '0.5rem 1.25rem',
-                  color: '#ffffff',
-                  boxShadow: '0 2px 6px rgba(var(--primary-rgb), 0.25)',
-                  transition: 'all 0.2s ease',
-                  display: 'inline-flex',
-                  alignItems: 'center'
-                }}
-                onMouseEnter={(e) => {
-                  e.currentTarget.style.transform = 'translateY(-1px)';
-                  e.currentTarget.style.boxShadow = '0 4px 12px rgba(var(--primary-rgb), 0.35)';
-                }}
-                onMouseLeave={(e) => {
-                  e.currentTarget.style.transform = 'translateY(0)';
-                  e.currentTarget.style.boxShadow = '0 2px 6px rgba(var(--primary-rgb), 0.25)';
-                }}
-              >
-                <FaPlus className="me-2" />Add Topic
-              </Button>
-            </Col>
-          </Row>
-          <Row className="g-4">
-            {CATEGORY_OPTIONS.map(category => {
-              const items = topicsByCategory[category.value] || [];
-              return (
-                <Col key={category.value} md={6}>
-                  <Card 
-                    className="h-100 shadow-sm" 
-                    style={{ 
-                      borderRadius: '12px', 
-                      overflow: 'hidden', 
-                      border: '1px solid var(--border)',
-                      boxShadow: '0 2px 10px rgba(var(--primary-rgb), 0.05)',
-                      background: '#ffffff'
+          <Card
+            style={{
+              background: '#ffffff',
+              border: '1px solid var(--border)',
+              borderRadius: '12px',
+              padding: '1rem 1.25rem',
+              marginBottom: '1.25rem',
+              boxShadow: '0 2px 8px rgba(var(--primary-rgb), 0.04)'
+            }}
+          >
+            <Row className="g-3 align-items-end mb-3">
+              <Col md={4} sm={6}>
+                <Form.Group>
+                  <Form.Label style={{ fontSize: '0.72rem', fontWeight: '700', color: 'var(--primary-hover)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.25rem' }}>
+                    Campus
+                  </Form.Label>
+                  <Form.Select
+                    size="sm"
+                    value={topicCampusFilter}
+                    onChange={(e) => {
+                      setTopicCampusFilter(e.target.value);
+                      setTopicDepartmentFilter('all');
+                    }}
+                    style={{ borderRadius: '6px', fontSize: '0.85rem', border: '1px solid var(--border)' }}
+                  >
+                    <option value="all">All Campuses</option>
+                    {topicCampusOptions.map((campus) => (
+                      <option key={campus} value={campus}>{campus}</option>
+                    ))}
+                  </Form.Select>
+                </Form.Group>
+              </Col>
+              <Col md={4} sm={6}>
+                <Form.Group>
+                  <Form.Label style={{ fontSize: '0.72rem', fontWeight: '700', color: 'var(--primary-hover)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.25rem' }}>
+                    Course / Department
+                  </Form.Label>
+                  <Form.Select
+                    size="sm"
+                    value={topicDepartmentFilter}
+                    onChange={(e) => setTopicDepartmentFilter(e.target.value)}
+                    style={{ borderRadius: '6px', fontSize: '0.85rem', border: '1px solid var(--border)' }}
+                  >
+                    <option value="all">All Courses / Departments</option>
+                    {topicDepartmentOptions.map((dept) => (
+                      <option key={dept} value={dept}>{dept}</option>
+                    ))}
+                  </Form.Select>
+                </Form.Group>
+              </Col>
+              <Col md={4} className="d-flex justify-content-md-end align-items-center gap-2 flex-wrap">
+                {(topicCampusFilter !== 'all' || topicDepartmentFilter !== 'all') && (
+                  <Button
+                    variant="outline-secondary"
+                    size="sm"
+                    onClick={() => {
+                      setTopicCampusFilter('all');
+                      setTopicDepartmentFilter('all');
+                    }}
+                    style={{ borderRadius: '8px', fontWeight: '600', fontSize: '0.82rem' }}
+                  >
+                    Reset Filters
+                  </Button>
+                )}
+                <Button
+                  onClick={() => openTopicModal()}
+                  style={{
+                    borderRadius: '8px',
+                    background: 'linear-gradient(135deg, var(--primary) 0%, var(--primary) 100%)',
+                    border: 'none',
+                    fontWeight: '600',
+                    fontSize: '0.82rem',
+                    padding: '0.42rem 0.95rem',
+                    color: '#ffffff',
+                    boxShadow: '0 2px 6px rgba(var(--primary-rgb), 0.25)',
+                    display: 'inline-flex',
+                    alignItems: 'center'
+                  }}
+                >
+                  <FaPlus className="me-1" />Add Topic (Modal)
+                </Button>
+              </Col>
+            </Row>
+
+            {/* Direct Inline Topic Creation */}
+            <Form onSubmit={handleInlineTopicCreate} style={{ borderTop: '1px solid var(--border)', paddingTop: '0.85rem' }}>
+              <Row className="g-2 align-items-end">
+                <Col lg={4} md={6}>
+                  <Form.Label style={{ fontSize: '0.72rem', fontWeight: '700', color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.2rem' }}>
+                    Create Topic Directly {topicCampusFilter !== 'all' || topicDepartmentFilter !== 'all'
+                      ? `(${[topicCampusFilter !== 'all' ? topicCampusFilter : null, topicDepartmentFilter !== 'all' ? topicDepartmentFilter : null].filter(Boolean).join(' · ')})`
+                      : '(Global)'}
+                  </Form.Label>
+                  <Form.Control
+                    size="sm"
+                    placeholder="Enter new topic name..."
+                    value={inlineTopicForm.name}
+                    onChange={(e) => setInlineTopicForm((prev) => ({ ...prev, name: e.target.value }))}
+                    required
+                    style={{ borderRadius: '6px', border: '1px solid var(--border)' }}
+                  />
+                </Col>
+                <Col lg={2} md={3}>
+                  <Form.Label style={{ fontSize: '0.72rem', fontWeight: '700', color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.2rem' }}>
+                    Category
+                  </Form.Label>
+                  <Form.Select
+                    size="sm"
+                    value={inlineTopicForm.category}
+                    onChange={(e) => setInlineTopicForm((prev) => ({ ...prev, category: e.target.value }))}
+                    style={{ borderRadius: '6px', border: '1px solid var(--border)' }}
+                  >
+                    {CATEGORY_OPTIONS.map((opt) => (
+                      <option key={opt.value} value={opt.value}>{opt.label}</option>
+                    ))}
+                  </Form.Select>
+                </Col>
+                <Col lg={4} md={6}>
+                  <Form.Label style={{ fontSize: '0.72rem', fontWeight: '700', color: 'var(--text-secondary)', textTransform: 'uppercase', marginBottom: '0.2rem' }}>
+                    Description (Optional)
+                  </Form.Label>
+                  <Form.Control
+                    size="sm"
+                    placeholder="Short description..."
+                    value={inlineTopicForm.description}
+                    onChange={(e) => setInlineTopicForm((prev) => ({ ...prev, description: e.target.value }))}
+                    style={{ borderRadius: '6px', border: '1px solid var(--border)' }}
+                  />
+                </Col>
+                <Col lg={2} md={3}>
+                  <Button
+                    type="submit"
+                    size="sm"
+                    disabled={inlineTopicSaving || !inlineTopicForm.name.trim()}
+                    style={{
+                      width: '100%',
+                      borderRadius: '6px',
+                      fontWeight: '600',
+                      background: 'linear-gradient(135deg, #0f766e 0%, #0d9488 100%)',
+                      border: 'none',
+                      padding: '0.42rem 0.75rem'
                     }}
                   >
-                    <Card.Header 
-                      className="d-flex justify-content-between align-items-center"
-                      style={{ 
-                        background: category.value === 'teaching' 
-                          ? 'linear-gradient(135deg, var(--primary-hover) 0%, var(--primary) 100%)'
-                          : 'linear-gradient(135deg, var(--text-secondary) 0%, var(--primary) 100%)',
-                        color: '#ffffff',
-                        borderBottom: 'none',
-                        padding: '0.85rem 1.25rem'
-                      }}
-                    >
-                      <div className="d-flex align-items-center gap-2">
-                        <FaLayerGroup style={{ fontSize: '1.1rem', color: '#ffffff' }} />
-                        <span style={{ fontWeight: '700', fontSize: '0.98rem', letterSpacing: '0.02em' }}>{category.label}</span>
-                      </div>
-                      <Badge 
-                        style={{ 
-                          fontSize: '0.85rem', 
-                          padding: '0.35rem 0.85rem',
-                          fontWeight: '700',
-                          borderRadius: '20px',
-                          background: '#ffffff',
-                          color: category.value === 'teaching' ? 'var(--primary-hover)' : 'var(--text-secondary)',
-                          boxShadow: '0 2px 4px rgba(0,0,0,0.1)'
-                        }}
-                      >
-                        {items.length}
-                      </Badge>
-                    </Card.Header>
-                    <Card.Body 
-                      style={{ 
-                        minHeight: '520px', 
-                        maxHeight: '560px', 
-                        overflowY: 'auto', 
-                        padding: '1rem', 
-                        background: '#fffdfa' 
-                      }}
-                    >
-                      {topicsLoading ? (
-                        <div className="text-center py-4">
-                          <Spinner animation="border" size="sm" style={{ color: 'var(--primary)' }} />
-                        </div>
-                      ) : items.length === 0 ? (
-                        <Alert variant="light" className="mb-0" style={{ border: '1px dashed var(--border)', background: '#ffffff', color: '#78350f' }}>No topics created yet.</Alert>
-                      ) : (
-                        items.map(topic => (
-                          <Card 
-                            key={topic._id} 
-                            className="mb-2 shadow-sm"
-                            style={{ 
-                              borderRadius: '8px',
-                              transition: 'all 0.2s ease',
-                              border: '1px solid var(--border)',
-                              background: '#ffffff'
-                            }}
-                            onMouseEnter={(e) => {
-                              e.currentTarget.style.transform = 'translateY(-1px)';
-                              e.currentTarget.style.borderColor = 'var(--accent)';
-                              e.currentTarget.style.boxShadow = '0 4px 10px rgba(var(--primary-rgb), 0.08)';
-                            }}
-                            onMouseLeave={(e) => {
-                              e.currentTarget.style.transform = 'translateY(0)';
-                              e.currentTarget.style.borderColor = 'var(--border)';
-                              e.currentTarget.style.boxShadow = '0 1px 3px rgba(0,0,0,0.05)';
-                            }}
-                          >
-                            <Card.Body style={{ padding: '0.75rem 0.9rem' }}>
-                              <div className="d-flex justify-content-between align-items-center">
-                                <div style={{ flex: 1, minWidth: 0 }}>
-                                  <div className="d-flex align-items-center gap-2 mb-1 flex-wrap">
-                                    <span style={{ fontWeight: '700', color: 'var(--text-primary)', fontSize: '0.92rem' }}>
-                                      {topic.name}
-                                    </span>
-                                    <span 
-                                      style={{ 
-                                        fontSize: '0.72rem', 
-                                        padding: '0.15rem 0.5rem',
-                                        borderRadius: '4px',
-                                        fontWeight: '600',
-                                        background: topic.isActive ? '#ecfdf5' : '#f3f4f6',
-                                        color: topic.isActive ? '#047857' : '#6b7280',
-                                        border: topic.isActive ? '1px solid #a7f3d0' : '1px solid #e5e7eb'
-                                      }}
-                                    >
-                                      {topic.isActive ? 'Active' : 'Inactive'}
-                                    </span>
-                                  </div>
-                                  {topic.description && (
-                                    <p className="text-muted mb-1 text-truncate" style={{ fontSize: '0.8rem', lineHeight: '1.4' }}>
-                                      {topic.description}
-                                    </p>
-                                  )}
-                                  <div className="d-flex align-items-center gap-2">
-                                    <span 
-                                      style={{ 
-                                        fontSize: '0.75rem', 
-                                        padding: '0.2rem 0.55rem',
+                    {inlineTopicSaving ? <Spinner animation="border" size="sm" /> : <><FaPlus className="me-1" />Create Topic</>}
+                  </Button>
+                </Col>
+              </Row>
+            </Form>
+          </Card>
+          <Row className="g-4">
+            {/* Left Side: Topics List (Teaching / Non-Teaching) */}
+            <Col lg={5}>
+              <Card
+                className="h-100 shadow-sm"
+                style={{
+                  borderRadius: '12px',
+                  overflow: 'hidden',
+                  border: '1px solid var(--border)',
+                  boxShadow: '0 2px 10px rgba(var(--primary-rgb), 0.05)',
+                  background: '#ffffff'
+                }}
+              >
+                <Card.Header
+                  className="d-flex justify-content-between align-items-center flex-wrap gap-2"
+                  style={{
+                    background: 'linear-gradient(135deg, var(--primary-hover) 0%, var(--primary) 100%)',
+                    color: '#ffffff',
+                    borderBottom: 'none',
+                    padding: '0.75rem 1rem'
+                  }}
+                >
+                  <div className="d-flex align-items-center gap-2">
+                    <FaLayerGroup style={{ fontSize: '1rem', color: '#ffffff' }} />
+                    <span style={{ fontWeight: '700', fontSize: '0.95rem' }}>Topics</span>
+                  </div>
+                  <div className="d-flex align-items-center gap-1">
+                    {CATEGORY_OPTIONS.map((cat) => {
+                      const count = (topicsByCategory[cat.value] || []).length;
+                      const isActiveCat = topicCategoryFilter === cat.value;
+                      return (
+                        <Button
+                          key={cat.value}
+                          size="sm"
+                          onClick={() => setTopicCategoryFilter(cat.value)}
+                          style={{
+                            borderRadius: '16px',
+                            fontSize: '0.75rem',
+                            fontWeight: '700',
+                            padding: '0.22rem 0.7rem',
+                            background: isActiveCat ? '#ffffff' : 'rgba(255,255,255,0.18)',
+                            color: isActiveCat ? 'var(--primary-hover)' : '#ffffff',
+                            border: 'none'
+                          }}
+                        >
+                          {cat.label} ({count})
+                        </Button>
+                      );
+                    })}
+                  </div>
+                </Card.Header>
+                <Card.Body
+                  style={{
+                    minHeight: '520px',
+                    maxHeight: '620px',
+                    overflowY: 'auto',
+                    padding: '0.85rem',
+                    background: '#fffdfa'
+                  }}
+                >
+                  {topicsLoading ? (
+                    <div className="text-center py-4">
+                      <Spinner animation="border" size="sm" style={{ color: 'var(--primary)' }} />
+                    </div>
+                  ) : (topicsByCategory[topicCategoryFilter] || []).length === 0 ? (
+                    <Alert variant="light" className="mb-0" style={{ border: '1px dashed var(--border)', background: '#ffffff', color: '#78350f' }}>
+                      No {topicCategoryFilter === 'teaching' ? 'Teaching' : 'Non-Teaching'} topics found for the selected Campus/Course.
+                    </Alert>
+                  ) : (
+                    (topicsByCategory[topicCategoryFilter] || []).map((topic) => {
+                      const isSelected = selectedTopicForQuestions?._id === topic._id;
+                      return (
+                        <Card
+                          key={topic._id}
+                          className="mb-2 shadow-sm"
+                          onClick={() => fetchQuestionsForTopic(topic)}
+                          style={{
+                            borderRadius: '8px',
+                            cursor: 'pointer',
+                            transition: 'all 0.2s ease',
+                            border: isSelected ? '2px solid var(--primary)' : '1px solid var(--border)',
+                            background: isSelected ? 'var(--primary-light)' : '#ffffff'
+                          }}
+                        >
+                          <Card.Body style={{ padding: '0.7rem 0.85rem' }}>
+                            <div className="d-flex justify-content-between align-items-start gap-2">
+                              <div style={{ flex: 1, minWidth: 0 }}>
+                                <div className="d-flex align-items-center gap-2 mb-1 flex-wrap">
+                                  <span style={{ fontWeight: '700', color: 'var(--text-primary)', fontSize: '0.9rem' }}>
+                                    {topic.name}
+                                  </span>
+                                  <span
+                                    style={{
+                                      fontSize: '0.7rem',
+                                      padding: '0.12rem 0.45rem',
+                                      borderRadius: '4px',
+                                      fontWeight: '600',
+                                      background: topic.isActive ? '#ecfdf5' : '#f3f4f6',
+                                      color: topic.isActive ? '#047857' : '#6b7280',
+                                      border: topic.isActive ? '1px solid #a7f3d0' : '1px solid #e5e7eb'
+                                    }}
+                                  >
+                                    {topic.isActive ? 'Active' : 'Inactive'}
+                                  </span>
+                                </div>
+                                {topic.description && (
+                                  <p className="text-muted mb-1 text-truncate" style={{ fontSize: '0.78rem', lineHeight: '1.35' }}>
+                                    {topic.description}
+                                  </p>
+                                )}
+                                <div className="d-flex align-items-center gap-2 flex-wrap">
+                                  <span
+                                    style={{
+                                      fontSize: '0.73rem',
+                                      padding: '0.18rem 0.5rem',
+                                      borderRadius: '6px',
+                                      fontWeight: '600',
+                                      background: '#ffffff',
+                                      color: 'var(--text-secondary)',
+                                      border: '1px solid var(--border)',
+                                      display: 'inline-flex',
+                                      alignItems: 'center'
+                                    }}
+                                  >
+                                    <FaListUl className="me-1" style={{ fontSize: '0.68rem' }} />
+                                    {topic.questionCount || 0} questions
+                                  </span>
+                                  {(topic.campus || topic.department) && (
+                                    <span
+                                      style={{
+                                        fontSize: '0.7rem',
+                                        padding: '0.15rem 0.45rem',
                                         borderRadius: '6px',
                                         fontWeight: '600',
-                                        background: 'var(--primary-light)',
-                                        color: 'var(--text-secondary)',
-                                        border: '1px solid var(--border)',
-                                        display: 'inline-flex',
-                                        alignItems: 'center'
+                                        background: '#eef2ff',
+                                        color: '#3730a3',
+                                        border: '1px solid #c7d2fe'
                                       }}
                                     >
-                                      <FaListUl className="me-1" style={{ fontSize: '0.7rem' }} />
-                                      {topic.questionCount || 0} questions
+                                      {[topic.campus, topic.department].filter(Boolean).join(' · ')}
                                     </span>
-                                  </div>
-                                </div>
-                                <div className="d-flex align-items-center gap-1 ms-3 flex-shrink-0">
-                                  <Button 
-                                    variant="light" 
-                                    size="sm" 
-                                    onClick={() => openTopicModal(topic)}
-                                    style={{ 
-                                      borderRadius: '6px', 
-                                      fontWeight: '600', 
-                                      fontSize: '0.75rem',
-                                      padding: '0.25rem 0.6rem',
-                                      background: '#ffffff',
-                                      border: '1px solid var(--border)',
-                                      color: '#4b5563',
-                                      transition: 'all 0.15s'
-                                    }}
-                                    title="Edit Topic"
-                                  >
-                                    <FaEdit className="me-1" style={{ color: 'var(--primary)' }} />Edit
-                                  </Button>
-                                  <Button
-                                    variant="light"
-                                    size="sm"
-                                    onClick={() => handleToggleTopicActive(topic)}
-                                    style={{ 
-                                      borderRadius: '6px', 
-                                      fontWeight: '600', 
-                                      fontSize: '0.75rem',
-                                      padding: '0.25rem 0.6rem',
-                                      background: topic.isActive ? '#fff5f5' : 'var(--success-light)',
-                                      border: topic.isActive ? '1px solid var(--danger-light)' : '1px solid var(--success-light)',
-                                      color: topic.isActive ? 'var(--danger)' : 'var(--success)',
-                                      transition: 'all 0.15s'
-                                    }}
-                                    title={topic.isActive ? 'Deactivate Topic' : 'Activate Topic'}
-                                  >
-                                    {topic.isActive ? 'Deactivate' : 'Activate'}
-                                  </Button>
+                                  )}
                                 </div>
                               </div>
-                            </Card.Body>
-                          </Card>
-                        ))
-                      )}
-                    </Card.Body>
-                  </Card>
-                </Col>
-              );
-            })}
+                              <div className="d-flex align-items-center gap-1 flex-shrink-0" onClick={(e) => e.stopPropagation()}>
+                                <Button
+                                  variant="light"
+                                  size="sm"
+                                  onClick={() => openTopicModal(topic)}
+                                  style={{
+                                    borderRadius: '6px',
+                                    fontWeight: '600',
+                                    fontSize: '0.72rem',
+                                    padding: '0.2rem 0.5rem',
+                                    background: '#ffffff',
+                                    border: '1px solid var(--border)',
+                                    color: '#4b5563'
+                                  }}
+                                  title="Edit Topic"
+                                >
+                                  <FaEdit style={{ color: 'var(--primary)' }} />
+                                </Button>
+                                <Button
+                                  variant="light"
+                                  size="sm"
+                                  onClick={() => handleToggleTopicActive(topic)}
+                                  style={{
+                                    borderRadius: '6px',
+                                    fontWeight: '600',
+                                    fontSize: '0.72rem',
+                                    padding: '0.2rem 0.5rem',
+                                    background: topic.isActive ? '#fff5f5' : 'var(--success-light)',
+                                    border: topic.isActive ? '1px solid var(--danger-light)' : '1px solid var(--success-light)',
+                                    color: topic.isActive ? 'var(--danger)' : 'var(--success)'
+                                  }}
+                                  title={topic.isActive ? 'Deactivate Topic' : 'Activate Topic'}
+                                >
+                                  {topic.isActive ? 'Off' : 'On'}
+                                </Button>
+                              </div>
+                            </div>
+                          </Card.Body>
+                        </Card>
+                      );
+                    })
+                  )}
+                </Card.Body>
+              </Card>
+            </Col>
+
+            {/* Right Side: Questions for Clicked Topic */}
+            <Col lg={7}>
+              <Card
+                className="h-100 shadow-sm"
+                style={{
+                  borderRadius: '12px',
+                  border: '1px solid var(--border)',
+                  background: '#ffffff',
+                  overflow: 'hidden'
+                }}
+              >
+                <Card.Header
+                  className="d-flex justify-content-between align-items-center flex-wrap gap-2"
+                  style={{
+                    background: 'var(--primary-light)',
+                    borderBottom: '1px solid var(--border)',
+                    padding: '0.85rem 1.25rem'
+                  }}
+                >
+                  <div>
+                    <h6 className="mb-0" style={{ fontWeight: '700', color: 'var(--primary-hover)' }}>
+                      {selectedTopicForQuestions
+                        ? `Questions in "${selectedTopicForQuestions.name}"`
+                        : 'Topic Questions'}
+                    </h6>
+                    <small className="text-muted">
+                      {selectedTopicForQuestions
+                        ? `Showing ${topicQuestions.length} question(s)${topicCampusFilter !== 'all' ? ` · Campus: ${topicCampusFilter}` : ''}${topicDepartmentFilter !== 'all' ? ` · Course: ${topicDepartmentFilter}` : ''}`
+                        : 'Click any topic on the left to view its questions here.'}
+                    </small>
+                  </div>
+                  {selectedTopicForQuestions && (
+                    <div className="d-flex align-items-center gap-2 flex-wrap">
+                      <Button
+                        size="sm"
+                        variant="outline-primary"
+                        onClick={() => {
+                          const preCampus = topicCampusFilter !== 'all' ? topicCampusFilter : (selectedTopicForQuestions?.campus || topicQuestions[0]?.campus || '');
+                          const preDept = topicDepartmentFilter !== 'all' ? topicDepartmentFilter : (selectedTopicForQuestions?.department || topicQuestions[0]?.department || '');
+                          setBulkUploadState({
+                            file: null,
+                            campus: preCampus,
+                            department: preDept,
+                            topicOption: 'existing',
+                            topicId: selectedTopicForQuestions._id,
+                            newTopicName: '',
+                            category: selectedTopicForQuestions.category || topicCategoryFilter || 'teaching',
+                            set: '',
+                            directTopicMode: true
+                          });
+                          if (preCampus) fetchBulkDepartments(preCampus);
+                          setBulkModalVisible(true);
+                        }}
+                        style={{ borderRadius: '6px', fontWeight: '600', fontSize: '0.78rem', background: '#ffffff' }}
+                      >
+                        <FaUpload className="me-1" />Bulk (Excel)
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline-success"
+                        onClick={() => {
+                          const preCampus = topicCampusFilter !== 'all' ? topicCampusFilter : (selectedTopicForQuestions?.campus || topicQuestions[0]?.campus || '');
+                          const preDept = topicDepartmentFilter !== 'all' ? topicDepartmentFilter : (selectedTopicForQuestions?.department || topicQuestions[0]?.department || '');
+                          setBulkTextUploadState({
+                            file: null,
+                            campus: preCampus,
+                            department: preDept,
+                            topicOption: 'existing',
+                            topicId: selectedTopicForQuestions._id,
+                            newTopicName: '',
+                            category: selectedTopicForQuestions.category || topicCategoryFilter || 'teaching',
+                            set: '',
+                            directTopicMode: true
+                          });
+                          if (preCampus) fetchBulkTextDepartments(preCampus);
+                          setBulkTextModalVisible(true);
+                        }}
+                        style={{ borderRadius: '6px', fontWeight: '600', fontSize: '0.78rem', background: '#ffffff' }}
+                      >
+                        <FaUpload className="me-1" />Bulk (Word)
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="primary"
+                        onClick={() => {
+                          setEditingQuestionId(null);
+                          setQuestionForm({
+                            ...defaultQuestionForm,
+                            topicId: selectedTopicForQuestions._id
+                          });
+                          setQuestionModalVisible(true);
+                        }}
+                        style={{ borderRadius: '6px', fontWeight: '600', fontSize: '0.8rem' }}
+                      >
+                        <FaPlus className="me-1" />Add Question
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="outline-secondary"
+                        onClick={() => {
+                          setSelectedTopicForQuestions(null);
+                          setTopicQuestions([]);
+                        }}
+                        style={{ borderRadius: '6px', fontWeight: '600', fontSize: '0.8rem', background: '#ffffff' }}
+                      >
+                        Close
+                      </Button>
+                    </div>
+                  )}
+                </Card.Header>
+                <Card.Body
+                  style={{
+                    minHeight: '520px',
+                    maxHeight: '620px',
+                    overflowY: 'auto',
+                    padding: '1rem 1.25rem'
+                  }}
+                >
+                  {!selectedTopicForQuestions ? (
+                    <Alert variant="light" className="mb-0" style={{ border: '1px dashed var(--border)' }}>
+                      Click any topic on the left to view or add questions directly here.
+                    </Alert>
+                  ) : topicQuestionsLoading ? (
+                    <div className="text-center py-4">
+                      <Spinner animation="border" size="sm" style={{ color: 'var(--primary)' }} />
+                    </div>
+                  ) : topicQuestions.length === 0 ? (
+                    <Alert variant="light" className="mb-0" style={{ border: '1px dashed var(--border)' }}>
+                      No questions found for <strong>{selectedTopicForQuestions.name}</strong> with the current Campus/Course filter.
+                    </Alert>
+                  ) : (
+                    <div className="d-flex flex-column gap-3">
+                      {topicQuestions.map((q, idx) => (
+                        <Card key={q._id} style={{ border: '1px solid var(--border)', borderRadius: '8px' }}>
+                          <Card.Body style={{ padding: '0.85rem 1rem' }}>
+                            <div className="d-flex justify-content-between align-items-start gap-2 mb-2">
+                              <div style={{ fontWeight: '600', color: 'var(--text-primary)', fontSize: '0.92rem' }}>
+                                <span className="me-2" style={{ color: 'var(--primary)' }}>Q{idx + 1}.</span>
+                                {q.questionText}
+                              </div>
+                              <div className="d-flex align-items-center gap-2 flex-shrink-0">
+                                <Badge bg={q.difficulty === 'hard' ? 'danger' : q.difficulty === 'easy' ? 'success' : 'warning'}>
+                                  {q.difficulty || 'medium'}
+                                </Badge>
+                                {q.campus && <Badge bg="info">{q.campus}</Badge>}
+                                {q.department && <Badge bg="secondary">{q.department}</Badge>}
+                                <Button
+                                  variant="light"
+                                  size="sm"
+                                  onClick={() => handleEditQuestion(q)}
+                                  style={{ border: '1px solid var(--border)', padding: '0.15rem 0.45rem', fontSize: '0.75rem' }}
+                                  title="Edit Question"
+                                >
+                                  <FaEdit />
+                                </Button>
+                              </div>
+                            </div>
+                            <Row className="g-2">
+                              {(q.options || []).map((opt, optIdx) => {
+                                const isCorrect = Array.isArray(q.correctAnswer)
+                                  ? q.correctAnswer.includes(optIdx) || q.correctAnswer.includes(opt)
+                                  : q.correctAnswer === optIdx || q.correctAnswer === opt;
+                                return (
+                                  <Col md={6} key={optIdx}>
+                                    <div
+                                      style={{
+                                        padding: '0.4rem 0.65rem',
+                                        borderRadius: '6px',
+                                        fontSize: '0.84rem',
+                                        background: isCorrect ? '#ecfdf5' : '#f8fafc',
+                                        border: isCorrect ? '1px solid #10b981' : '1px solid #e2e8f0',
+                                        color: isCorrect ? '#065f46' : 'var(--text-secondary)',
+                                        fontWeight: isCorrect ? '600' : '400'
+                                      }}
+                                    >
+                                      {String.fromCharCode(65 + optIdx)}. {opt}
+                                      {isCorrect && <FaCheckCircle className="ms-2" style={{ color: '#10b981' }} />}
+                                    </div>
+                                  </Col>
+                                );
+                              })}
+                            </Row>
+                          </Card.Body>
+                        </Card>
+                      ))}
+                    </div>
+                  )}
+                </Card.Body>
+              </Card>
+            </Col>
           </Row>
         </Tab>
 
-        <Tab eventKey="questionBank" title="Question Bank">
+        <Tab eventKey="settings" title="Settings">
+          <Card
+            className="mb-4 shadow-sm"
+            style={{
+              background: '#ffffff',
+              border: '1px solid var(--border)',
+              borderRadius: '12px',
+              padding: '1.25rem'
+            }}
+          >
+            <div className="mb-3">
+              <h5 className="mb-1" style={{ fontWeight: '700', color: 'var(--primary-hover)' }}>
+                Test Duration & Cutoff Settings
+              </h5>
+              <span className="text-muted" style={{ fontSize: '0.85rem' }}>
+                Configure default test duration, passing percentage, and cutoff percentage per Campus and Course. These values automatically apply when creating an assessment.
+              </span>
+            </div>
+
+            <Form onSubmit={handleSaveTestSettings}>
+              <Row className="g-3 mb-3">
+                <Col md={4}>
+                  <Form.Group>
+                    <Form.Label style={{ fontSize: '0.75rem', fontWeight: '700', color: 'var(--primary-hover)', textTransform: 'uppercase' }}>
+                      Campus
+                    </Form.Label>
+                    <Form.Select
+                      value={settingsForm.campus}
+                      onChange={(e) => {
+                        const nextCampus = e.target.value;
+                        const resolved = resolveSettingsForCampusCourse(nextCampus, '');
+                        setSettingsForm({
+                          campus: nextCampus,
+                          departments: [],
+                          duration: resolved.duration,
+                          passingPercentage: resolved.passingPercentage,
+                          cutoffPercentage: resolved.cutoffPercentage
+                        });
+                      }}
+                      style={{ borderRadius: '8px', border: '1px solid var(--border)' }}
+                    >
+                      <option value="">Global Default (All Campuses)</option>
+                      {topicCampusOptions.map((campus) => (
+                        <option key={campus} value={campus}>{campus}</option>
+                      ))}
+                    </Form.Select>
+                  </Form.Group>
+                </Col>
+                <Col md={8}>
+                  <Form.Group>
+                    <div className="d-flex justify-content-between align-items-center mb-1">
+                      <Form.Label className="mb-0" style={{ fontSize: '0.75rem', fontWeight: '700', color: 'var(--primary-hover)', textTransform: 'uppercase' }}>
+                        Courses / Departments {settingsForm.departments.length > 0 ? `(${settingsForm.departments.length} selected)` : '(Campus Default)'}
+                      </Form.Label>
+                      {settingsForm.campus && settingsDepartmentOptions.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const allSelected = settingsForm.departments.length === settingsDepartmentOptions.length;
+                            setSettingsForm((prev) => ({
+                              ...prev,
+                              departments: allSelected ? [] : [...settingsDepartmentOptions]
+                            }));
+                          }}
+                          style={{
+                            background: 'none',
+                            border: 'none',
+                            padding: 0,
+                            fontSize: '0.78rem',
+                            fontWeight: 600,
+                            color: 'var(--primary)',
+                            cursor: 'pointer'
+                          }}
+                        >
+                          {settingsForm.departments.length === settingsDepartmentOptions.length ? 'Clear all' : 'Select all'}
+                        </button>
+                      )}
+                    </div>
+                    {!settingsForm.campus ? (
+                      <div
+                        style={{
+                          padding: '0.5rem 0.75rem',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border)',
+                          background: '#f8fafc',
+                          fontSize: '0.85rem',
+                          color: 'var(--text-secondary)'
+                        }}
+                      >
+                        Select a Campus first to choose specific Courses (or leave as Global Default).
+                      </div>
+                    ) : settingsDepartmentOptions.length === 0 ? (
+                      <div
+                        style={{
+                          padding: '0.5rem 0.75rem',
+                          borderRadius: '8px',
+                          border: '1px solid var(--border)',
+                          background: '#f8fafc',
+                          fontSize: '0.85rem',
+                          color: 'var(--text-secondary)'
+                        }}
+                      >
+                        No active courses found for {settingsForm.campus}. Saving will apply as Campus Default.
+                      </div>
+                    ) : (
+                      <div
+                        style={{
+                          border: '1px solid var(--border)',
+                          borderRadius: '8px',
+                          padding: '0.55rem 0.75rem',
+                          background: '#ffffff',
+                          maxHeight: '140px',
+                          overflowY: 'auto',
+                          display: 'grid',
+                          gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))',
+                          gap: '0.4rem 0.75rem'
+                        }}
+                      >
+                        {settingsDepartmentOptions.map((dept) => {
+                          const isChecked = settingsForm.departments.includes(dept);
+                          return (
+                            <Form.Check
+                              key={dept}
+                              type="checkbox"
+                              id={`settings-dept-${dept}`}
+                              label={dept}
+                              checked={isChecked}
+                              onChange={() => {
+                                const nextDepts = isChecked
+                                  ? settingsForm.departments.filter((d) => d !== dept)
+                                  : [...settingsForm.departments, dept];
+                                const nextState = { ...settingsForm, departments: nextDepts };
+                                if (nextDepts.length === 1) {
+                                  const resolved = resolveSettingsForCampusCourse(settingsForm.campus, nextDepts[0]);
+                                  nextState.duration = resolved.duration;
+                                  nextState.passingPercentage = resolved.passingPercentage;
+                                  nextState.cutoffPercentage = resolved.cutoffPercentage;
+                                }
+                                setSettingsForm(nextState);
+                              }}
+                              style={{ fontSize: '0.85rem', marginBottom: 0 }}
+                            />
+                          );
+                        })}
+                      </div>
+                    )}
+                  </Form.Group>
+                </Col>
+              </Row>
+
+              <Row className="g-3 align-items-end">
+                <Col md={3} sm={6}>
+                  <Form.Group>
+                    <Form.Label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>
+                      Duration (minutes)<span className="text-danger">*</span>
+                    </Form.Label>
+                    <Form.Control
+                      type="number"
+                      min={5}
+                      max={360}
+                      value={settingsForm.duration}
+                      onChange={(e) => setSettingsForm((prev) => ({ ...prev, duration: Number(e.target.value) }))}
+                      required
+                      style={{ borderRadius: '8px', border: '1px solid var(--border)', padding: '0.6rem 0.75rem' }}
+                    />
+                  </Form.Group>
+                </Col>
+                <Col md={3} sm={6}>
+                  <Form.Group>
+                    <Form.Label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>
+                      Passing %<span className="text-danger">*</span>
+                    </Form.Label>
+                    <Form.Control
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={settingsForm.passingPercentage}
+                      onChange={(e) => setSettingsForm((prev) => ({ ...prev, passingPercentage: Number(e.target.value) }))}
+                      required
+                      style={{ borderRadius: '8px', border: '1px solid var(--border)', padding: '0.6rem 0.75rem' }}
+                    />
+                  </Form.Group>
+                </Col>
+                <Col md={3} sm={6}>
+                  <Form.Group>
+                    <Form.Label style={{ fontWeight: '600', color: 'var(--text-secondary)' }}>
+                      Cutoff %<span className="text-danger">*</span>
+                    </Form.Label>
+                    <Form.Control
+                      type="number"
+                      min={0}
+                      max={100}
+                      value={settingsForm.cutoffPercentage}
+                      onChange={(e) => setSettingsForm((prev) => ({ ...prev, cutoffPercentage: Number(e.target.value) }))}
+                      required
+                      style={{ borderRadius: '8px', border: '1px solid var(--border)', padding: '0.6rem 0.75rem' }}
+                    />
+                  </Form.Group>
+                </Col>
+                <Col md={3} sm={6}>
+                  <Button
+                    type="submit"
+                    disabled={testSettingsSaving}
+                    style={{
+                      width: '100%',
+                      borderRadius: '8px',
+                      fontWeight: '600',
+                      padding: '0.62rem 1rem',
+                      background: 'linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%)',
+                      border: 'none'
+                    }}
+                  >
+                    {testSettingsSaving ? <Spinner animation="border" size="sm" className="me-2" /> : <FaCheckCircle className="me-2" />}
+                    Save Settings
+                  </Button>
+                </Col>
+              </Row>
+            </Form>
+          </Card>
+
+          <Card
+            className="shadow-sm"
+            style={{
+              background: '#ffffff',
+              border: '1px solid var(--border)',
+              borderRadius: '12px',
+              overflow: 'hidden'
+            }}
+          >
+            <Card.Header style={{ background: 'var(--primary-light)', borderBottom: '1px solid var(--border)', padding: '0.85rem 1.25rem' }}>
+              <h6 className="mb-0" style={{ fontWeight: '700', color: 'var(--primary-hover)' }}>
+                Configured Campus & Course Settings ({testSettingsList.length})
+              </h6>
+            </Card.Header>
+            <Card.Body style={{ padding: 0 }}>
+              {testSettingsLoading ? (
+                <div className="text-center py-4">
+                  <Spinner animation="border" size="sm" style={{ color: 'var(--primary)' }} />
+                </div>
+              ) : testSettingsList.length === 0 ? (
+                <Alert variant="light" className="m-3 mb-3" style={{ border: '1px dashed var(--border)' }}>
+                  No custom settings saved yet. Default values (60 min, 50% Passing, 60% Cutoff) are used until configured above.
+                </Alert>
+              ) : (
+                <Table hover responsive size="sm" className="mb-0" style={{ verticalAlign: 'middle' }}>
+                  <thead style={{ background: 'var(--primary-light)' }}>
+                    <tr>
+                      <th style={{ padding: '0.65rem 1rem' }}>Campus</th>
+                      <th style={{ padding: '0.65rem 1rem' }}>Course / Department</th>
+                      <th className="text-center" style={{ padding: '0.65rem 1rem' }}>Duration (min)</th>
+                      <th className="text-center" style={{ padding: '0.65rem 1rem' }}>Passing %</th>
+                      <th className="text-center" style={{ padding: '0.65rem 1rem' }}>Cutoff %</th>
+                      <th className="text-center" style={{ padding: '0.65rem 1rem' }}>Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {testSettingsList.map((setting) => (
+                      <tr key={setting._id}>
+                        <td style={{ padding: '0.6rem 1rem', fontWeight: 600 }}>
+                          {setting.campus || 'All Campuses (Global)'}
+                        </td>
+                        <td style={{ padding: '0.6rem 1rem' }}>
+                          {setting.department || (setting.campus ? 'All Courses (Campus Default)' : 'All Courses')}
+                        </td>
+                        <td className="text-center" style={{ padding: '0.6rem 1rem' }}>{setting.duration} min</td>
+                        <td className="text-center" style={{ padding: '0.6rem 1rem' }}>{setting.passingPercentage}%</td>
+                        <td className="text-center" style={{ padding: '0.6rem 1rem' }}>{setting.cutoffPercentage}%</td>
+                        <td className="text-center" style={{ padding: '0.6rem 1rem' }}>
+                          <div className="d-flex justify-content-center gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline-primary"
+                              onClick={() => setSettingsForm({
+                                campus: setting.campus || '',
+                                departments: setting.department ? [setting.department] : [],
+                                duration: setting.duration,
+                                passingPercentage: setting.passingPercentage,
+                                cutoffPercentage: setting.cutoffPercentage
+                              })}
+                              style={{ borderRadius: '6px', padding: '0.2rem 0.55rem', fontSize: '0.78rem' }}
+                            >
+                              <FaEdit />
+                            </Button>
+                            <Button
+                              size="sm"
+                              variant="outline-danger"
+                              onClick={() => handleDeleteTestSetting(setting._id)}
+                              style={{ borderRadius: '6px', padding: '0.2rem 0.55rem', fontSize: '0.78rem' }}
+                            >
+                              <FaTrash />
+                            </Button>
+                          </div>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </Table>
+              )}
+            </Card.Body>
+          </Card>
+        </Tab>
+
+        {false && <Tab eventKey="questionBank" title="Question Bank">
           <Card style={{ background: '#ffffff', border: '1px solid var(--border)', borderRadius: '12px', padding: '1rem', marginBottom: '1.25rem', boxShadow: '0 2px 8px rgba(var(--primary-rgb), 0.04)' }}>
             {/* Filter Dropdowns Row */}
             <Row className="mb-3 g-3">
@@ -3046,7 +3884,7 @@ const TestsManagement = () => {
               </div>
             </Col>
           </Row>
-        </Tab>
+        </Tab>}
 
         {/* Typing Test Results tab moved to Approved Candidate Pool - View Test Results */}
         {false && <Tab eventKey="typingTestResults" title={
@@ -3692,6 +4530,36 @@ const TestsManagement = () => {
                 ))}
               </Form.Select>
             </Form.Group>
+            <Row className="g-2 mb-3">
+              <Col sm={6}>
+                <Form.Group>
+                  <Form.Label>Campus</Form.Label>
+                  <Form.Select
+                    value={topicForm.campus}
+                    onChange={(event) => setTopicForm(prev => ({ ...prev, campus: event.target.value, department: '' }))}
+                  >
+                    <option value="">All / Global</option>
+                    {topicCampusOptions.map(campus => (
+                      <option key={campus} value={campus}>{campus}</option>
+                    ))}
+                  </Form.Select>
+                </Form.Group>
+              </Col>
+              <Col sm={6}>
+                <Form.Group>
+                  <Form.Label>Course / Department</Form.Label>
+                  <Form.Select
+                    value={topicForm.department}
+                    onChange={(event) => setTopicForm(prev => ({ ...prev, department: event.target.value }))}
+                  >
+                    <option value="">All / Global</option>
+                    {topicModalDepartmentOptions.map(dept => (
+                      <option key={dept} value={dept}>{dept}</option>
+                    ))}
+                  </Form.Select>
+                </Form.Group>
+              </Col>
+            </Row>
             <Form.Group className="mb-3">
               <Form.Label>Description</Form.Label>
               <Form.Control
@@ -4609,13 +5477,15 @@ const TestsManagement = () => {
               setToast({ type: 'danger', message: 'Please select an Excel file to upload.' });
               return;
             }
-            if (!bulkUploadState.campus) {
-              setToast({ type: 'danger', message: 'Please select a campus.' });
-              return;
-            }
-            if (!bulkUploadState.department) {
-              setToast({ type: 'danger', message: 'Please select a department.' });
-              return;
+            if (!bulkUploadState.directTopicMode) {
+              if (!bulkUploadState.campus) {
+                setToast({ type: 'danger', message: 'Please select a campus.' });
+                return;
+              }
+              if (!bulkUploadState.department) {
+                setToast({ type: 'danger', message: 'Please select a department.' });
+                return;
+              }
             }
             // Topic is optional - validate only if user selected to use a topic
             if (bulkUploadState.topicOption === 'existing' && !bulkUploadState.topicId) {
@@ -4664,6 +5534,9 @@ const TestsManagement = () => {
               setUploadResultsModalVisible(true);
               fetchQuestions();
               fetchTopics();
+              if (selectedTopicForQuestions) {
+                fetchQuestionsForTopic(selectedTopicForQuestions);
+              }
             } catch (error) {
               console.error('Bulk upload error:', error);
               const message = error.response?.data?.message || 'Unable to upload questions. Please check the file format.';
@@ -4700,6 +5573,19 @@ const TestsManagement = () => {
               </Button>
             </div>
             
+            {bulkUploadState.directTopicMode ? (
+              <Alert variant="info" className="mb-3" style={{ borderRadius: '8px' }}>
+                <div style={{ fontWeight: 700, marginBottom: '0.2rem' }}>
+                  Uploading directly to Topic: {selectedTopicForQuestions?.name}
+                </div>
+                <div style={{ fontSize: '0.84rem' }}>
+                  Category: <strong>{bulkUploadState.category === 'teaching' ? 'Teaching' : 'Non-Teaching'}</strong>
+                  {bulkUploadState.campus ? <> · Campus: <strong>{bulkUploadState.campus}</strong></> : null}
+                  {bulkUploadState.department ? <> · Course: <strong>{bulkUploadState.department}</strong></> : null}
+                </div>
+              </Alert>
+            ) : (
+              <>
             <Row>
               <Col md={6}>
                 <Form.Group className="mb-3">
@@ -4813,6 +5699,8 @@ const TestsManagement = () => {
                 />
               </Form.Group>
             )}
+              </>
+            )}
 
             {bulkUploadState.topicOption === 'none' && (
               <Form.Group className="mb-3">
@@ -4908,13 +5796,15 @@ const TestsManagement = () => {
               setToast({ type: 'danger', message: 'Please select a Word file.' });
               return;
             }
-            if (!bulkTextUploadState.campus) {
-              setToast({ type: 'danger', message: 'Please select a campus.' });
-              return;
-            }
-            if (!bulkTextUploadState.department) {
-              setToast({ type: 'danger', message: 'Please select a department.' });
-              return;
+            if (!bulkTextUploadState.directTopicMode) {
+              if (!bulkTextUploadState.campus) {
+                setToast({ type: 'danger', message: 'Please select a campus.' });
+                return;
+              }
+              if (!bulkTextUploadState.department) {
+                setToast({ type: 'danger', message: 'Please select a department.' });
+                return;
+              }
             }
             // Topic is optional - validate only if user selected to use a topic
             if (bulkTextUploadState.topicOption === 'existing' && !bulkTextUploadState.topicId) {
@@ -4965,6 +5855,9 @@ const TestsManagement = () => {
               setUploadResultsModalVisible(true);
               fetchQuestions();
               fetchTopics();
+              if (selectedTopicForQuestions) {
+                fetchQuestionsForTopic(selectedTopicForQuestions);
+              }
             } catch (error) {
               console.error('Bulk Word upload error:', error);
               const message = error.response?.data?.message || 'Unable to upload questions. Please check the Word file format.';
@@ -4992,6 +5885,19 @@ Ans: 3`}
               </small>
             </Alert>
 
+            {bulkTextUploadState.directTopicMode ? (
+              <Alert variant="info" className="mb-3" style={{ borderRadius: '8px' }}>
+                <div style={{ fontWeight: 700, marginBottom: '0.2rem' }}>
+                  Uploading directly to Topic: {selectedTopicForQuestions?.name}
+                </div>
+                <div style={{ fontSize: '0.84rem' }}>
+                  Category: <strong>{bulkTextUploadState.category === 'teaching' ? 'Teaching' : 'Non-Teaching'}</strong>
+                  {bulkTextUploadState.campus ? <> · Campus: <strong>{bulkTextUploadState.campus}</strong></> : null}
+                  {bulkTextUploadState.department ? <> · Course: <strong>{bulkTextUploadState.department}</strong></> : null}
+                </div>
+              </Alert>
+            ) : (
+              <>
             <Row>
               <Col md={6}>
                 <Form.Group className="mb-3">
@@ -5104,6 +6010,8 @@ Ans: 3`}
                   placeholder="Enter topic name"
                 />
               </Form.Group>
+            )}
+              </>
             )}
 
             {bulkTextUploadState.topicOption === 'none' && (
