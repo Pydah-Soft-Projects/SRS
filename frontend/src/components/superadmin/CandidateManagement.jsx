@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useNavigate, useLocation } from 'react-router-dom';
 import { Container, Row, Col, Card, Table, Button, Badge, Modal, Tabs, Tab, Alert, Spinner, Image, Form, Offcanvas, ProgressBar, InputGroup, Pagination } from 'react-bootstrap';
-import { FaFilePdf, FaFileImage, FaDownload, FaUser, FaSearch, FaKeyboard, FaEye, FaFilter, FaChevronUp, FaChevronDown, FaUsers, FaCheckCircle, FaCheck, FaPause, FaTimes } from 'react-icons/fa';
+import { FaFilePdf, FaFileImage, FaDownload, FaUser, FaSearch, FaKeyboard, FaEye, FaFilter, FaChevronUp, FaChevronDown, FaUsers, FaCheckCircle, FaCheck, FaPause, FaTimes, FaClipboardList, FaCalendarAlt } from 'react-icons/fa';
 import api from '../../services/api';
 import SkeletonLoader from '../SkeletonLoader';
 import { useAuth } from '../../contexts/AuthContext';
@@ -154,8 +155,11 @@ const buildWorkflowSnapshot = (candidate, testAssignments = [], interviewAssignm
 };
 
 const CandidateManagement = () => {
+  const navigate = useNavigate();
+  const location = useLocation();
   const { hasWritePermission } = useAuth();
   const canWrite = hasWritePermission('candidates.manage');
+  const [movingStep, setMovingStep] = useState('');
 
   const [candidates, setCandidates] = useState(() => {
     try {
@@ -464,6 +468,36 @@ const CandidateManagement = () => {
       setToast({ type: 'danger', message: 'Failed to download application PDF. Please try again.' });
     } finally {
       setApplicationPdfDownloading(false);
+    }
+  };
+
+  const handleMoveToStep = async (candidate, targetStep) => {
+    if (!candidate?._id) return;
+    const basePath = location.pathname.startsWith('/sub-admin') ? '/sub-admin' : '/super-admin';
+    setMovingStep(targetStep);
+    try {
+      const currentStatus = (candidate.status || 'pending').toLowerCase();
+      if (targetStep === 'test') {
+        if (['pending', 'on_hold'].includes(currentStatus)) {
+          await api.put(`/candidates/${candidate._id}/status`, { status: 'approved' });
+        }
+        closeProfileModal();
+        navigate(`${basePath}/tests`);
+      } else if (targetStep === 'interview') {
+        if (['pending', 'on_hold', 'approved'].includes(currentStatus)) {
+          await api.put(`/candidates/${candidate._id}/status`, { status: 'shortlisted' });
+        }
+        closeProfileModal();
+        navigate(`${basePath}/interviews`);
+      }
+    } catch (error) {
+      console.error(`Error moving candidate to ${targetStep}:`, error);
+      setToast({
+        type: 'danger',
+        message: error.response?.data?.message || `Failed to move candidate to ${targetStep}.`
+      });
+    } finally {
+      setMovingStep('');
     }
   };
 
@@ -2294,12 +2328,50 @@ const CandidateManagement = () => {
           {selectedCandidate && canWrite && (
             <>
               <Button
+                variant="primary"
+                onClick={() => handleMoveToStep(selectedCandidate, 'test')}
+                disabled={
+                  Boolean(movingStep) ||
+                  selectedCandidate.status === 'selected' ||
+                  selectedCandidate.finalDecision?.decision === 'selected' ||
+                  selectedCandidate.status === 'rejected' ||
+                  selectedCandidate.finalDecision?.decision === 'rejected'
+                }
+              >
+                {movingStep === 'test' ? (
+                  <Spinner animation="border" size="sm" className="me-1" />
+                ) : (
+                  <FaClipboardList className="me-1" />
+                )}
+                Move to Test
+              </Button>
+              <Button
+                variant="info"
+                style={{ color: '#ffffff' }}
+                onClick={() => handleMoveToStep(selectedCandidate, 'interview')}
+                disabled={
+                  Boolean(movingStep) ||
+                  selectedCandidate.status === 'selected' ||
+                  selectedCandidate.finalDecision?.decision === 'selected' ||
+                  selectedCandidate.status === 'rejected' ||
+                  selectedCandidate.finalDecision?.decision === 'rejected'
+                }
+              >
+                {movingStep === 'interview' ? (
+                  <Spinner animation="border" size="sm" className="me-1" />
+                ) : (
+                  <FaCalendarAlt className="me-1" />
+                )}
+                Move to Interview
+              </Button>
+              <Button
                 variant="success"
                 onClick={() => {
                   openDecisionModal(selectedCandidate, 'selected');
                   closeProfileModal();
                 }}
                 disabled={
+                  Boolean(movingStep) ||
                   selectedCandidate.status === 'selected' ||
                   selectedCandidate.finalDecision?.decision === 'selected'
                 }
