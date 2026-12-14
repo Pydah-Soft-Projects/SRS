@@ -14,6 +14,25 @@ const { getFrontendAppUrl } = require('../utils/frontendUrl');
 
 const router = express.Router();
 
+const generateCandidateNumber = async () => {
+  const prefix = 'PYS';
+  const existing = await Candidate.find(
+    { candidateNumber: { $regex: `^${prefix}\\d+$` } },
+    { candidateNumber: 1 }
+  ).lean();
+
+  let maxSeq = 0;
+  for (const doc of existing) {
+    const match = doc.candidateNumber && doc.candidateNumber.match(/^PYS(\d+)$/);
+    if (match) {
+      const num = parseInt(match[1], 10);
+      if (num > maxSeq) maxSeq = num;
+    }
+  }
+
+  return `${prefix}${(maxSeq + 1).toString().padStart(3, '0')}`;
+};
+
 const getStartOfToday = () => {
   const start = new Date();
   start.setHours(0, 0, 0, 0);
@@ -751,10 +770,18 @@ router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
       // We'll create candidate record later; for folder naming, use email+timestamp for now
     }
 
+    let candidateNumber;
+    try {
+      candidateNumber = await generateCandidateNumber();
+    } catch (err) {
+      console.error('Error generating candidate number on submission:', err);
+    }
+
     // Create candidate submission (initially without documents if files exist)
     const candidate = new Candidate({
       user: user._id,
       form: form._id,
+      ...(candidateNumber ? { candidateNumber } : {}),
       applicationData: candidateData || {},
       documents: []
     });

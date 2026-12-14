@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import { Container, Row, Col, Card, Table, Button, Badge, Modal, Tabs, Tab, Alert, Spinner, Image, Form, Offcanvas, ProgressBar, InputGroup, Pagination } from 'react-bootstrap';
-import { FaFilePdf, FaFileImage, FaDownload, FaUser, FaSearch, FaKeyboard, FaEye, FaFilter, FaChevronUp, FaChevronDown, FaUsers, FaCheckCircle, FaCheck, FaPause, FaTimes, FaClipboardList, FaCalendarAlt } from 'react-icons/fa';
+import { FaFilePdf, FaFileImage, FaDownload, FaSearch, FaKeyboard, FaEye, FaFilter, FaChevronUp, FaChevronDown, FaUsers, FaCheckCircle, FaCheck, FaPause, FaTimes, FaClipboardList, FaCalendarAlt } from 'react-icons/fa';
 import api from '../../services/api';
 import SkeletonLoader from '../SkeletonLoader';
 import { useAuth } from '../../contexts/AuthContext';
@@ -1899,9 +1899,9 @@ const CandidateManagement = () => {
                   <Table striped hover size="sm" style={{ marginBottom: 0, width: '100%', verticalAlign: 'middle', borderCollapse: 'collapse' }}>
                     <thead style={{ background: 'var(--primary-light)', borderBottom: '2px solid var(--border)' }}>
                       <tr>
-                        <th style={{ width: '50px', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.35rem' }}>Photo</th>
+                        <th style={{ width: '105px', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.35rem', whiteSpace: 'nowrap' }}>Candidate ID</th>
                         <th style={{ width: '13%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem' }}>Name</th>
-                        <th style={{ width: '16%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem' }}>Email</th>
+                        <th style={{ width: '12%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem', whiteSpace: 'nowrap' }}>Applied On</th>
                         <th style={{ width: '14%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem' }}>Position</th>
                         <th style={{ width: '8%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem' }}>Department</th>
                         <th style={{ width: '8%', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.35rem' }}>Status</th>
@@ -1914,53 +1914,23 @@ const CandidateManagement = () => {
                     <tbody>
                       {paginatedCandidates.map((candidate) => (
                         <tr key={candidate._id}>
-                          <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.25rem' }}>
-                            {candidate.passportPhotoUrl ? (
-                              <Image
-                                src={candidate.passportPhotoUrl}
-                                alt={candidate.user?.name || 'Candidate'}
-                                roundedCircle
-                                style={{
-                                  width: '32px',
-                                  height: '32px',
-                                  objectFit: 'cover',
-                                  border: '2px solid var(--border)',
-                                  display: 'block',
-                                  margin: '0 auto'
-                                }}
-                                onError={(e) => {
-                                  e.target.style.display = 'none';
-                                  const placeholder = e.target.nextElementSibling;
-                                  if (placeholder) {
-                                    placeholder.style.display = 'flex';
-                                  }
-                                }}
-                              />
-                            ) : null}
-                            <div
-                              style={{
-                                width: '32px',
-                                height: '32px',
-                                borderRadius: '50%',
-                                background: 'var(--primary-light)',
-                                display: candidate.passportPhotoUrl ? 'none' : 'flex',
-                                alignItems: 'center',
-                                justifyContent: 'center',
-                                margin: '0 auto',
-                                border: '1px solid var(--border)'
-                              }}
-                            >
-                              <FaUser style={{ color: 'var(--primary)', fontSize: '13px' }} />
-                            </div>
+                          <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.35rem', whiteSpace: 'nowrap' }}>
+                            {candidate.candidateNumber ? (
+                              <span style={{ fontWeight: 700, fontSize: '0.82rem', color: 'var(--primary)' }}>
+                                {candidate.candidateNumber}
+                              </span>
+                            ) : (
+                              <span style={{ fontSize: '0.8rem', color: 'var(--text-muted)' }}>—</span>
+                            )}
                           </td>
                           <td style={{ verticalAlign: 'middle', padding: '0.45rem 0.5rem' }}>
                             <div style={{ fontWeight: 600, fontSize: '0.84rem', color: 'var(--text-primary)', textTransform: 'uppercase' }}>
                               {candidate.user?.name || 'N/A'}
                             </div>
                           </td>
-                          <td style={{ verticalAlign: 'middle', padding: '0.45rem 0.5rem' }}>
-                            <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', wordBreak: 'break-all' }}>
-                              {candidate.user?.email || 'N/A'}
+                          <td style={{ verticalAlign: 'middle', padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>
+                            <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                              {candidate.createdAt ? new Date(candidate.createdAt).toLocaleDateString() : '—'}
                             </div>
                           </td>
                           <td style={{ verticalAlign: 'middle', padding: '0.45rem 0.5rem' }}>
