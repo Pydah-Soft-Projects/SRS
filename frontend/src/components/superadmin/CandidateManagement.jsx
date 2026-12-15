@@ -1930,7 +1930,7 @@ const CandidateManagement = () => {
                           </td>
                           <td style={{ verticalAlign: 'middle', padding: '0.45rem 0.5rem', whiteSpace: 'nowrap' }}>
                             <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
-                              {candidate.createdAt ? new Date(candidate.createdAt).toLocaleDateString() : '—'}
+                              {candidate.createdAt ? new Date(candidate.createdAt).toLocaleDateString('en-GB') : '—'}
                             </div>
                           </td>
                           <td style={{ verticalAlign: 'middle', padding: '0.45rem 0.5rem' }}>
@@ -1939,9 +1939,14 @@ const CandidateManagement = () => {
                             </div>
                           </td>
                           <td style={{ verticalAlign: 'middle', padding: '0.45rem 0.5rem' }}>
-                            <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)' }}>
+                            <div style={{ fontSize: '0.82rem', color: 'var(--text-primary)', fontWeight: 500 }}>
                               {candidate.form?.department || 'N/A'}
                             </div>
+                            {(candidate.form?.campus || candidate.personalDetails?.college) && (
+                              <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)' }}>
+                                {candidate.form?.campus || candidate.personalDetails?.college}
+                              </div>
+                            )}
                           </td>
                           <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.35rem' }}>
                             {candidate.finalDecision?.decision === 'selected'
