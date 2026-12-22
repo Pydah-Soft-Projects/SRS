@@ -3994,6 +3994,10 @@ router.post('/:id/submit', async (req, res) => {
       candidate.testResults.push(resultData);
     }
 
+    if (['pending', 'applied', 'approved', 'shortlisted', 'on_hold'].includes((candidate.status || 'applied').toLowerCase())) {
+      candidate.status = 'attended';
+    }
+
     await candidate.save();
 
     // Send push notification to all admin users (super_admin + sub_admin) about test completion
@@ -4115,6 +4119,15 @@ router.post('/:id/assign', authenticateToken, requireSuperAdminOrPermission('tes
     }
 
     await test.save();
+
+    // Point 8: Applied candidates selected/assigned for a test become shortlisted
+    await Candidate.updateMany(
+      {
+        _id: { $in: candidateIds },
+        status: { $in: ['pending', 'applied', 'approved', 'on_hold'] }
+      },
+      { $set: { status: 'shortlisted' } }
+    );
 
     // Generate test links for each candidate
     const frontendUrl = getFrontendAppUrl(req);

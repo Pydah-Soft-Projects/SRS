@@ -617,12 +617,12 @@ const FormsManagement = () => {
         <Col>
           <div className="d-flex justify-content-between align-items-center">
             <div>
-              <h2>Form Creation & Management</h2>
+              <h2>Job Creation & Management</h2>
               <p>Step 1: Create recruitment forms and generate submission links for candidates.</p>
             </div>
             {canWrite && (
               <Button variant="primary" onClick={() => setShowCreateModal(true)}>
-                Create New Form
+                Create New Job
               </Button>
             )}
           </div>

@@ -1,8 +1,36 @@
 const express = require('express');
+const axios = require('axios');
 const Course = require('../models/Course');
 const { authenticateToken, requireSuperAdminOrPermission } = require('../middleware/auth');
 
 const router = express.Router();
+
+const SDMS_BASE_URL = process.env.SDMS_API_URL || 'https://sdms-backend.pydah.edu.in';
+
+// Fetch colleges, courses, and branches from SDMS
+router.get('/sdms', authenticateToken, requireSuperAdminOrPermission('forms.manage'), async (req, res) => {
+  try {
+    const [collegesRes, coursesRes] = await Promise.all([
+      axios.get(`${SDMS_BASE_URL}/api/colleges/public`, { timeout: 10000 }),
+      axios.get(`${SDMS_BASE_URL}/api/courses/options`, { timeout: 10000 })
+    ]);
+
+    const colleges = Array.isArray(collegesRes.data?.data) ? collegesRes.data.data : [];
+    const courses = Array.isArray(coursesRes.data?.data) ? coursesRes.data.data : [];
+
+    res.json({
+      success: true,
+      colleges,
+      courses
+    });
+  } catch (error) {
+    console.error('Error fetching SDMS courses/colleges:', error.message);
+    res.status(502).json({
+      success: false,
+      message: 'Failed to fetch courses and branches from SDMS'
+    });
+  }
+});
 
 // Public endpoint to list all active courses (campus & department)
 router.get('/public', async (req, res) => {

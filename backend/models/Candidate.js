@@ -21,10 +21,23 @@ const candidateSchema = new mongoose.Schema({
     unique: true,
     sparse: true
   },
+  applicationType: {
+    type: String,
+    enum: ['online', 'offline'],
+    default: 'online'
+  },
+  createdBy: {
+    type: mongoose.Schema.Types.ObjectId,
+    ref: 'User'
+  },
+  createdByName: {
+    type: String,
+    trim: true
+  },
   status: {
     type: String,
-    enum: ['pending', 'approved', 'rejected', 'shortlisted', 'selected', 'on_hold'],
-    default: 'pending'
+    enum: ['pending', 'applied', 'approved', 'shortlisted', 'attended', 'selected', 'appointed', 'rejected', 'on_hold'],
+    default: 'applied'
   },
   testResults: [{
     test: {
@@ -204,6 +217,25 @@ const candidateSchema = new mongoose.Schema({
     },
     // When test was submitted
     submittedAt: {
+      type: Date,
+      default: Date.now
+    }
+  }],
+  remarks: [{
+    text: {
+      type: String,
+      required: true,
+      trim: true
+    },
+    addedBy: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'User'
+    },
+    addedByName: {
+      type: String,
+      trim: true
+    },
+    createdAt: {
       type: Date,
       default: Date.now
     }

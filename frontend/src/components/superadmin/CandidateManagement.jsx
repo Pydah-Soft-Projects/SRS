@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo, useCallback } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
-import { Container, Row, Col, Card, Table, Button, Badge, Modal, Tabs, Tab, Alert, Spinner, Image, Form, Offcanvas, ProgressBar, InputGroup, Pagination } from 'react-bootstrap';
-import { FaFilePdf, FaFileImage, FaDownload, FaSearch, FaKeyboard, FaEye, FaFilter, FaChevronUp, FaChevronDown, FaUsers, FaCheckCircle, FaCheck, FaPause, FaTimes, FaClipboardList, FaCalendarAlt } from 'react-icons/fa';
+import { Container, Row, Col, Card, Table, Button, Badge, Modal, Alert, Spinner, Image, Form, Offcanvas, ProgressBar, InputGroup, Pagination } from 'react-bootstrap';
+import { FaFilePdf, FaFileImage, FaFileAlt, FaDownload, FaUser, FaSearch, FaKeyboard, FaEye, FaFilter, FaChevronUp, FaChevronDown, FaUsers, FaCheckCircle, FaCheck, FaPause, FaTimes, FaClipboardList, FaCalendarAlt, FaCommentDots, FaGraduationCap } from 'react-icons/fa';
 import api from '../../services/api';
 import SkeletonLoader from '../SkeletonLoader';
 import { useAuth } from '../../contexts/AuthContext';
@@ -203,6 +203,22 @@ const CandidateManagement = () => {
   const [typingTestResultsForCandidate, setTypingTestResultsForCandidate] = useState([]);
   const [selectedTypingResult, setSelectedTypingResult] = useState(null);
   const [showTypingResultModal, setShowTypingResultModal] = useState(false);
+  const [remarkText, setRemarkText] = useState('');
+  const [remarkSubmitting, setRemarkSubmitting] = useState(false);
+  const [profileActiveTab, setProfileActiveTab] = useState('personal');
+  const [applicationTypeFilter, setApplicationTypeFilter] = useState('all');
+  const [showOfflineModal, setShowOfflineModal] = useState(false);
+  const [offlineForms, setOfflineForms] = useState([]);
+  const [offlineSubmitting, setOfflineSubmitting] = useState(false);
+  const [offlineFormData, setOfflineFormData] = useState({
+    formId: '',
+    name: '',
+    email: '',
+    phone: '',
+    qualification: '',
+    experience: '',
+    notes: ''
+  });
   const [showDownloadDialog, setShowDownloadDialog] = useState(false);
   const [applicationPdfDownloading, setApplicationPdfDownloading] = useState(false);
 
@@ -219,6 +235,7 @@ const CandidateManagement = () => {
     setStageFilter('all');
     setTestStatusFilter('all');
     setInterviewStatusFilter('all');
+    setApplicationTypeFilter('all');
   };
 
   // 1. Available Campuses
@@ -420,6 +437,7 @@ const CandidateManagement = () => {
       setSelectedCandidate(candidateResponse.data.candidate);
       setTypingTestResultsForCandidate(typingResultsResponse.data.typingTestResults || []);
       setShowProfileModal(true);
+      setProfileActiveTab('personal');
       setExpandedTestResults({});
       setTestResultPdfDownloadingKey(null);
     } catch (error) {
@@ -439,6 +457,8 @@ const CandidateManagement = () => {
     setTypingTestResultsForCandidate([]);
     setSelectedTypingResult(null);
     setShowTypingResultModal(false);
+    setRemarkText('');
+    setRemarkSubmitting(false);
   };
 
   const downloadApplicationPdf = async (candidate) => {
@@ -471,20 +491,44 @@ const CandidateManagement = () => {
     }
   };
 
+  const normalizeCandidateStatus = (status) => {
+    const s = (status || 'applied').toLowerCase();
+    if (s === 'pending') return 'applied';
+    if (s === 'approved') return 'shortlisted';
+    return s;
+  };
+
+  const handleStatusUpdate = async (candidateId, nextStatus) => {
+    if (!candidateId || !nextStatus) return;
+    try {
+      const response = await api.put(`/candidates/${candidateId}/status`, { status: nextStatus });
+      const updated = response.data?.candidate;
+      if (updated) {
+        setCandidates((prev) => prev.map((c) => (c._id === candidateId ? { ...c, status: updated.status } : c)));
+        setSelectedCandidate((prev) => (prev && prev._id === candidateId ? { ...prev, status: updated.status } : prev));
+      } else {
+        fetchCandidates();
+      }
+      setToast({ type: 'success', message: `Candidate status updated to ${nextStatus}` });
+    } catch (error) {
+      setToast({ type: 'danger', message: error.response?.data?.message || 'Failed to update candidate status' });
+    }
+  };
+
   const handleMoveToStep = async (candidate, targetStep) => {
     if (!candidate?._id) return;
     const basePath = location.pathname.startsWith('/sub-admin') ? '/sub-admin' : '/super-admin';
     setMovingStep(targetStep);
     try {
-      const currentStatus = (candidate.status || 'pending').toLowerCase();
+      const currentStatus = normalizeCandidateStatus(candidate.status);
       if (targetStep === 'test') {
-        if (['pending', 'on_hold'].includes(currentStatus)) {
-          await api.put(`/candidates/${candidate._id}/status`, { status: 'approved' });
+        if (['applied', 'on_hold'].includes(currentStatus)) {
+          await api.put(`/candidates/${candidate._id}/status`, { status: 'shortlisted' });
         }
         closeProfileModal();
         navigate(`${basePath}/tests`);
       } else if (targetStep === 'interview') {
-        if (['pending', 'on_hold', 'approved'].includes(currentStatus)) {
+        if (['applied', 'on_hold'].includes(currentStatus)) {
           await api.put(`/candidates/${candidate._id}/status`, { status: 'shortlisted' });
         }
         closeProfileModal();
@@ -502,16 +546,23 @@ const CandidateManagement = () => {
   };
 
   const getStatusBadge = (status) => {
-    const normalized = (status || 'pending').toLowerCase();
+    const normalized = (status || 'applied').toLowerCase();
     const variants = {
       pending: 'primary',
-      approved: 'info',
-      rejected: 'danger',
+      applied: 'primary',
+      approved: 'warning',
       shortlisted: 'warning',
+      attended: 'info',
       selected: 'success',
+      appointed: 'dark',
+      rejected: 'danger',
       on_hold: 'secondary'
     };
-    const label = normalized === 'pending' ? 'applied' : normalized.replace('_', ' ');
+    const label = normalized === 'pending'
+      ? 'applied'
+      : normalized === 'approved'
+        ? 'shortlisted'
+        : normalized.replace('_', ' ');
     return <Badge bg={variants[normalized] || 'secondary'} style={{ fontSize: '0.72rem', padding: '0.3rem 0.5rem', fontWeight: 600 }}>{label}</Badge>;
   };
 
@@ -587,8 +638,14 @@ const CandidateManagement = () => {
 
       // Status Filter
       if (statusFilter !== 'all') {
-        const status = (candidate.status || 'pending').toLowerCase();
+        const status = normalizeCandidateStatus(candidate.status);
         if (status !== statusFilter.toLowerCase()) return false;
+      }
+
+      // Application Type Filter
+      if (applicationTypeFilter !== 'all') {
+        const appType = (candidate.applicationType || 'online').toLowerCase();
+        if (appType !== applicationTypeFilter) return false;
       }
 
       // Workflow Stage Filter
@@ -623,7 +680,8 @@ const CandidateManagement = () => {
     statusFilter,
     stageFilter,
     testStatusFilter,
-    interviewStatusFilter
+    interviewStatusFilter,
+    applicationTypeFilter
   ]);
 
   const downloadFilteredCandidatesCSV = () => {
@@ -697,7 +755,8 @@ const CandidateManagement = () => {
     departmentFilter,
     positionFilter,
     testStatusFilter,
-    interviewStatusFilter
+    interviewStatusFilter,
+    applicationTypeFilter
   ]);
 
   const getStageProgressPercentage = (stage) => {
@@ -841,7 +900,6 @@ const CandidateManagement = () => {
   const renderPersonalDetailsTab = (candidate) => {
     const applicationData = candidate.personalDetails?.applicationData || {};
     const documents = candidate.personalDetails?.documents || [];
-    const passportPhoto = candidate.personalDetails?.passportPhoto;
 
     // Fields to exclude from Application Form Details
     const excludedFields = ['name', 'fullName', 'email', 'phone', 'mobileNumber', 'mobile', 'passportPhoto'];
@@ -866,141 +924,266 @@ const CandidateManagement = () => {
       return true;
     });
 
+    const rowStyle = {
+      display: 'flex',
+      justifyContent: 'space-between',
+      alignItems: 'flex-start',
+      gap: '0.75rem',
+      padding: '0.5rem 0',
+      borderBottom: '1px solid var(--border)',
+      fontSize: '0.84rem'
+    };
+
+    const labelStyle = {
+      color: 'var(--text-secondary)',
+      fontWeight: 500,
+      flexShrink: 0
+    };
+
+    const valueStyle = {
+      color: 'var(--text-primary)',
+      fontWeight: 600,
+      textAlign: 'right',
+      wordBreak: 'break-word'
+    };
+
+    const educationKeywords = [
+      'education', 'qualification', 'degree', 'university', 'college', 'school',
+      'ssc', 'inter', 'diploma', 'btech', 'mtech', 'phd', 'pg', 'ug',
+      'cgpa', 'percentage', 'marks', 'passing', 'ratified', 'experience',
+      'specialization', 'branch', 'course', 'academic', 'net', 'set', 'gate', 'nba', 'ncc'
+    ];
+    const educationData = filteredApplicationData.filter(([key]) =>
+      educationKeywords.some((kw) => key.toLowerCase().includes(kw))
+    );
+    const generalApplicationData = filteredApplicationData.filter(([key]) =>
+      !educationKeywords.some((kw) => key.toLowerCase().includes(kw))
+    );
+
+    const appType = (candidate.applicationType || 'online').toLowerCase();
+    const testsInfo = candidate.workflow?.tests || {};
+    const interviewsInfo = candidate.workflow?.interviews || {};
+
     return (
-      <div className="pb-3">
-        <Row className="g-4 mb-4">
-          <Col xs={12} lg={passportPhoto ? 9 : 12}>
-            <Card className="border-0 shadow-sm h-100">
-              <Card.Body>
-                <h4 className="mb-1" style={{ fontWeight: 600 }}>{candidate.personalDetails?.name}</h4>
-                <div className="d-flex flex-wrap gap-2">
-                  <Badge bg="light" text="dark">{candidate.personalDetails?.email}</Badge>
-                  {candidate.personalDetails?.phone && (
-                    <Badge bg="light" text="dark">📞 {candidate.personalDetails.phone}</Badge>
-                  )}
-                  {candidate.candidateNumber && (
-                    <Badge bg="dark">{candidate.candidateNumber}</Badge>
-                  )}
-                  <Badge bg={candidate.workflow?.variant || 'secondary'}>{candidate.workflow?.label}</Badge>
+      <div className="pb-2">
+        <Row className="g-3">
+          {/* Card 1: Candidate Identity */}
+          <Col xs={12} lg={4}>
+            <Card className="h-100" style={{ border: '1px solid var(--border)', borderRadius: '12px', background: 'var(--surface)', boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
+              <Card.Body style={{ padding: '1.1rem 1.25rem' }}>
+                <div className="d-flex align-items-center gap-2 mb-3">
+                  <span style={{ width: '30px', height: '30px', borderRadius: '8px', background: 'var(--primary)', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <FaUser size={13} />
+                  </span>
+                  <h6 className="mb-0 fw-bold" style={{ color: 'var(--text-primary)', fontSize: '0.95rem' }}>Candidate Identity</h6>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Full Name</span>
+                  <span style={{ ...valueStyle, textTransform: 'uppercase' }}>{candidate.personalDetails?.name || '—'}</span>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Candidate ID</span>
+                  <span style={{ ...valueStyle, color: 'var(--primary)' }}>{candidate.candidateNumber || '—'}</span>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Email</span>
+                  <span style={valueStyle}>{candidate.personalDetails?.email || '—'}</span>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Phone</span>
+                  <span style={valueStyle}>{candidate.personalDetails?.phone || applicationData.phone || applicationData.mobile || '—'}</span>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Applied On</span>
+                  <span style={valueStyle}>{candidate.createdAt ? new Date(candidate.createdAt).toLocaleDateString('en-GB') : '—'}</span>
+                </div>
+                <div style={{ ...rowStyle, borderBottom: 'none', paddingBottom: 0 }}>
+                  <span style={labelStyle}>Application Mode</span>
+                  <span style={valueStyle}>
+                    <Badge bg={appType === 'offline' ? 'warning' : 'primary'} text={appType === 'offline' ? 'dark' : undefined}>
+                      {appType === 'offline' ? 'Offline' : 'Online'}
+                    </Badge>
+                    {appType === 'offline' && candidate.createdByName && (
+                      <div style={{ fontSize: '0.72rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                        By: {candidate.createdByName}
+                      </div>
+                    )}
+                  </span>
                 </div>
               </Card.Body>
             </Card>
           </Col>
-          {passportPhoto && (
-            <Col xs={12} lg={3} className="d-flex justify-content-lg-end">
-              <Card className="border-0 shadow-sm w-100" style={{ maxWidth: '220px' }}>
-                <Card.Body className="text-center p-3">
-                  <div className="text-muted text-uppercase mb-2" style={{ fontSize: '0.7rem', letterSpacing: '0.08em' }}>
-                    Candidate Photo
-                  </div>
-                  <Image
-                    src={passportPhoto}
-                    alt="Candidate"
-                    roundedCircle
-                    style={{ width: '80px', height: '80px', objectFit: 'cover', border: '2px solid #eef2f6' }}
-                    onError={(e) => { e.target.style.display = 'none'; }}
-                  />
-                </Card.Body>
-              </Card>
-            </Col>
-          )}
-        </Row>
 
-        <h6 className="text-uppercase text-muted mb-3" style={{ letterSpacing: '0.08em', fontSize: '0.75rem', fontWeight: 700 }}>
-          Application Responses
-        </h6>
-        <Row className="g-3 mb-4">
-          {filteredApplicationData.map(([key, value]) => (
-            <Col xs={12} md={6} lg={4} key={key}>
-              <Card className="h-100 border-0 shadow-sm">
-                <Card.Body style={{ fontSize: '0.9rem' }}>
-                  <div className="text-muted text-uppercase mb-1" style={{ fontSize: '0.7rem', letterSpacing: '0.08em', fontWeight: 600 }}>
-                    {key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase())}
-                  </div>
-                  <div>
-                    <DataValueRenderer value={value} />
-                  </div>
-                </Card.Body>
-              </Card>
-            </Col>
-          ))}
-          {filteredApplicationData.length === 0 && (
-            <Col xs={12}>
-              <Alert variant="light" className="mb-0">No additional application data available.</Alert>
-            </Col>
-          )}
-        </Row>
+          {/* Card 2: Recruitment Status */}
+          <Col xs={12} lg={4}>
+            <Card className="h-100" style={{ border: '1px solid var(--border)', borderRadius: '12px', background: 'var(--surface)', boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
+              <Card.Body style={{ padding: '1.1rem 1.25rem' }}>
+                <div className="d-flex align-items-center gap-2 mb-3">
+                  <span style={{ width: '30px', height: '30px', borderRadius: '8px', background: '#0284c7', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <FaCheckCircle size={13} />
+                  </span>
+                  <h6 className="mb-0 fw-bold" style={{ color: 'var(--text-primary)', fontSize: '0.95rem' }}>Recruitment Status</h6>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Status</span>
+                  <span style={valueStyle}>{getStatusBadge(candidate.status)}</span>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Workflow Stage</span>
+                  <span style={valueStyle}>{getWorkflowBadge(candidate.workflow)}</span>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Position</span>
+                  <span style={valueStyle}>{candidate.form?.position || '—'}</span>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Department</span>
+                  <span style={valueStyle}>{candidate.form?.department || '—'}</span>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Campus / College</span>
+                  <span style={valueStyle}>{candidate.form?.campus || applicationData.college || '—'}</span>
+                </div>
+                <div style={rowStyle}>
+                  <span style={labelStyle}>Tests</span>
+                  <span style={valueStyle}>
+                    {testsInfo.assigned || 0} assigned · {testsInfo.completed || 0} completed · {testsInfo.passed || 0} passed
+                  </span>
+                </div>
+                <div style={{ ...rowStyle, borderBottom: 'none', paddingBottom: 0 }}>
+                  <span style={labelStyle}>Interviews</span>
+                  <span style={valueStyle}>
+                    {interviewsInfo.scheduled || 0} scheduled · {interviewsInfo.completed || 0} completed
+                  </span>
+                </div>
+              </Card.Body>
+            </Card>
+          </Col>
 
-        {/* Documents section matching FormSubmissions UI */}
-        <h6 className="text-uppercase text-muted mb-3" style={{ letterSpacing: '0.08em', fontSize: '0.75rem', fontWeight: 700 }}>
-          Documents
-        </h6>
-        <Row className="g-3">
-          {resume && (
-            <Col xs={12} md={6} lg={4}>
-              <Card className="h-100 border-0 shadow-sm">
-                <Card.Body>
-                  <h6 className="d-flex align-items-center gap-2 mb-2" style={{ fontSize: '0.95rem' }}>
-                    <FaFilePdf /> Resume / CV
-                  </h6>
-                  <div className="d-flex flex-wrap gap-2 text-truncate">
-                    <small className="text-muted w-100 mb-2 d-block text-truncate">{resume.name}</small>
-                    <Button variant="outline-primary" size="sm" href={resume.url} target="_blank" rel="noopener noreferrer">
-                      View
-                    </Button>
-                    <Button variant="outline-secondary" size="sm" href={resume.url} download>
-                      Download
-                    </Button>
-                  </div>
-                </Card.Body>
-              </Card>
-            </Col>
-          )}
+          {/* Card 3: Application Details */}
+          <Col xs={12} lg={4}>
+            <Card className="h-100" style={{ border: '1px solid var(--border)', borderRadius: '12px', background: 'var(--surface)', boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
+              <Card.Body style={{ padding: '1.1rem 1.25rem' }}>
+                <div className="d-flex align-items-center gap-2 mb-3">
+                  <span style={{ width: '30px', height: '30px', borderRadius: '8px', background: '#d97706', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <FaClipboardList size={13} />
+                  </span>
+                  <h6 className="mb-0 fw-bold" style={{ color: 'var(--text-primary)', fontSize: '0.95rem' }}>Application Details</h6>
+                </div>
+                {generalApplicationData.length > 0 ? (
+                  generalApplicationData.map(([key, value], idx) => (
+                    <div
+                      key={key}
+                      style={{
+                        ...rowStyle,
+                        ...(idx === generalApplicationData.length - 1
+                          ? { borderBottom: 'none', paddingBottom: 0 }
+                          : {})
+                      }}
+                    >
+                      <span style={labelStyle}>
+                        {key.replace(/([A-Z])/g, ' $1').replace(/^./, (str) => str.toUpperCase())}
+                      </span>
+                      <span style={valueStyle}>
+                        <DataValueRenderer value={value} />
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-muted small py-2">No additional application details provided.</div>
+                )}
+              </Card.Body>
+            </Card>
+          </Col>
 
-          {certificates.map((cert, index) => (
-            <Col xs={12} md={6} lg={4} key={`cert-${index}`}>
-              <Card className="h-100 border-0 shadow-sm">
-                <Card.Body>
-                  <h6 className="d-flex align-items-center gap-2 mb-2" style={{ fontSize: '0.95rem' }}>
-                    <FaFileImage /> Certificate
-                  </h6>
-                  <div className="d-flex flex-wrap gap-2 text-truncate">
-                    <small className="text-muted w-100 mb-2 d-block text-truncate">{cert.name}</small>
-                    <Button variant="outline-primary" size="sm" href={cert.url} target="_blank" rel="noopener noreferrer">
-                      View
-                    </Button>
-                    <Button variant="outline-secondary" size="sm" href={cert.url} download>
-                      Download
-                    </Button>
-                  </div>
-                </Card.Body>
-              </Card>
-            </Col>
-          ))}
+          {/* Card 4: Education & Qualification Details */}
+          <Col xs={12} lg={6}>
+            <Card className="h-100" style={{ border: '1px solid var(--border)', borderRadius: '12px', background: 'var(--surface)', boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
+              <Card.Body style={{ padding: '1.1rem 1.25rem' }}>
+                <div className="d-flex align-items-center gap-2 mb-3">
+                  <span style={{ width: '30px', height: '30px', borderRadius: '8px', background: '#7c3aed', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <FaGraduationCap size={14} />
+                  </span>
+                  <h6 className="mb-0 fw-bold" style={{ color: 'var(--text-primary)', fontSize: '0.95rem' }}>Education &amp; Qualification Details</h6>
+                </div>
+                {educationData.length > 0 ? (
+                  educationData.map(([key, value], idx) => (
+                    <div
+                      key={key}
+                      style={{
+                        ...rowStyle,
+                        ...(idx === educationData.length - 1
+                          ? { borderBottom: 'none', paddingBottom: 0 }
+                          : {})
+                      }}
+                    >
+                      <span style={labelStyle}>
+                        {key.replace(/([A-Z])/g, ' $1').replace(/^./, (str) => str.toUpperCase())}
+                      </span>
+                      <span style={valueStyle}>
+                        <DataValueRenderer value={value} />
+                      </span>
+                    </div>
+                  ))
+                ) : (
+                  <div className="text-muted small py-2">No education or qualification details provided.</div>
+                )}
+              </Card.Body>
+            </Card>
+          </Col>
 
-          {otherDocs.map((doc, index) => (
-            <Col xs={12} md={6} lg={4} key={`doc-${index}`}>
-              <Card className="h-100 border-0 shadow-sm">
-                <Card.Body>
-                  <h6 className="mb-2" style={{ fontSize: '0.95rem' }}>{doc.name}</h6>
-                  <div className="d-flex flex-wrap gap-2">
-                    <Button variant="outline-primary" size="sm" href={doc.url} target="_blank" rel="noopener noreferrer">
-                      View
-                    </Button>
-                    <Button variant="outline-secondary" size="sm" href={doc.url} download>
-                      Download
-                    </Button>
+          {/* Card 5: Documents */}
+          <Col xs={12} lg={6}>
+            <Card className="h-100" style={{ border: '1px solid var(--border)', borderRadius: '12px', background: 'var(--surface)', boxShadow: '0 1px 4px rgba(0,0,0,0.04)' }}>
+              <Card.Body style={{ padding: '1.1rem 1.25rem' }}>
+                <div className="d-flex align-items-center gap-2 mb-3">
+                  <span style={{ width: '30px', height: '30px', borderRadius: '8px', background: '#059669', color: '#fff', display: 'inline-flex', alignItems: 'center', justifyContent: 'center' }}>
+                    <FaFileAlt size={13} />
+                  </span>
+                  <h6 className="mb-0 fw-bold" style={{ color: 'var(--text-primary)', fontSize: '0.95rem' }}>Documents</h6>
+                </div>
+                {(resume || certificates.length > 0 || otherDocs.length > 0) ? (
+                  <div className="d-flex flex-column gap-2">
+                    {resume && (
+                      <div className="d-flex justify-content-between align-items-center gap-2" style={{ fontSize: '0.82rem', padding: '0.45rem 0', borderBottom: '1px solid var(--border)' }}>
+                        <span className="text-truncate d-flex align-items-center gap-2" style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                          <FaFilePdf style={{ color: 'var(--danger)' }} /> {resume.name || 'Resume'}
+                        </span>
+                        <div className="d-flex gap-1 flex-shrink-0">
+                          <Button variant="outline-primary" size="sm" href={resume.url} target="_blank" rel="noopener noreferrer" style={{ padding: '0.15rem 0.5rem', fontSize: '0.72rem' }}>View</Button>
+                          <Button variant="outline-secondary" size="sm" href={resume.url} download style={{ padding: '0.15rem 0.5rem', fontSize: '0.72rem' }}>Download</Button>
+                        </div>
+                      </div>
+                    )}
+                    {certificates.map((cert, index) => (
+                      <div key={`cert-${index}`} className="d-flex justify-content-between align-items-center gap-2" style={{ fontSize: '0.82rem', padding: '0.45rem 0', borderBottom: '1px solid var(--border)' }}>
+                        <span className="text-truncate d-flex align-items-center gap-2" style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                          <FaFileImage style={{ color: 'var(--primary)' }} /> {cert.name || `Certificate ${index + 1}`}
+                        </span>
+                        <div className="d-flex gap-1 flex-shrink-0">
+                          <Button variant="outline-primary" size="sm" href={cert.url} target="_blank" rel="noopener noreferrer" style={{ padding: '0.15rem 0.5rem', fontSize: '0.72rem' }}>View</Button>
+                          <Button variant="outline-secondary" size="sm" href={cert.url} download style={{ padding: '0.15rem 0.5rem', fontSize: '0.72rem' }}>Download</Button>
+                        </div>
+                      </div>
+                    ))}
+                    {otherDocs.map((doc, index) => (
+                      <div key={`doc-${index}`} className="d-flex justify-content-between align-items-center gap-2" style={{ fontSize: '0.82rem', padding: '0.45rem 0', borderBottom: '1px solid var(--border)' }}>
+                        <span className="text-truncate d-flex align-items-center gap-2" style={{ color: 'var(--text-primary)', fontWeight: 600 }}>
+                          <FaFileAlt style={{ color: 'var(--text-secondary)' }} /> {doc.name || `Document ${index + 1}`}
+                        </span>
+                        <div className="d-flex gap-1 flex-shrink-0">
+                          <Button variant="outline-primary" size="sm" href={doc.url} target="_blank" rel="noopener noreferrer" style={{ padding: '0.15rem 0.5rem', fontSize: '0.72rem' }}>View</Button>
+                          <Button variant="outline-secondary" size="sm" href={doc.url} download style={{ padding: '0.15rem 0.5rem', fontSize: '0.72rem' }}>Download</Button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
-                </Card.Body>
-              </Card>
-            </Col>
-          ))}
-
-          {!resume && certificates.length === 0 && otherDocs.length === 0 && (
-            <Col xs={12}>
-              <Alert variant="light" className="mb-0">No supporting documents available.</Alert>
-            </Col>
-          )}
+                ) : (
+                  <div className="text-muted small py-2">No supporting documents available.</div>
+                )}
+              </Card.Body>
+            </Card>
+          </Col>
         </Row>
       </div>
     );
@@ -1463,20 +1646,155 @@ const CandidateManagement = () => {
     );
   };
 
+  const handleAddRemark = async (e) => {
+    e.preventDefault();
+    const trimmed = remarkText.trim();
+    if (!trimmed || !selectedCandidate?._id) return;
+
+    setRemarkSubmitting(true);
+    try {
+      const response = await api.post(`/candidates/${selectedCandidate._id}/remarks`, { text: trimmed });
+      setSelectedCandidate((prev) => (prev ? { ...prev, remarks: response.data.remarks || [] } : prev));
+      setRemarkText('');
+      setToast({ type: 'success', message: 'Remark added successfully' });
+    } catch (error) {
+      setToast({ type: 'danger', message: error.response?.data?.message || 'Failed to add remark' });
+    } finally {
+      setRemarkSubmitting(false);
+    }
+  };
+
+  const renderRemarksTab = (candidate) => {
+    const remarksList = Array.isArray(candidate?.remarks)
+      ? [...candidate.remarks].sort((a, b) => new Date(b.createdAt || 0) - new Date(a.createdAt || 0))
+      : [];
+
+    return (
+      <div style={{ paddingTop: '1rem' }}>
+        {canWrite && (
+          <Card className="mb-3" style={{ border: '1px solid var(--border)', background: 'var(--surface)' }}>
+            <Card.Body>
+              <Form onSubmit={handleAddRemark}>
+                <Form.Group className="mb-2">
+                  <Form.Label style={{ fontWeight: 600, fontSize: '0.88rem', color: 'var(--text-primary)' }}>
+                    Add Candidate Remark
+                  </Form.Label>
+                  <Form.Control
+                    as="textarea"
+                    rows={3}
+                    value={remarkText}
+                    onChange={(e) => setRemarkText(e.target.value)}
+                    placeholder="Enter remark for this candidate..."
+                    disabled={remarkSubmitting}
+                  />
+                </Form.Group>
+                <div className="d-flex justify-content-end">
+                  <Button
+                    type="submit"
+                    variant="primary"
+                    size="sm"
+                    disabled={remarkSubmitting || !remarkText.trim()}
+                  >
+                    {remarkSubmitting ? 'Saving...' : 'Save Remark'}
+                  </Button>
+                </div>
+              </Form>
+            </Card.Body>
+          </Card>
+        )}
+
+        {remarksList.length > 0 ? (
+          <div className="d-flex flex-column gap-2">
+            {remarksList.map((remark, idx) => (
+              <Card key={remark._id || idx} style={{ border: '1px solid var(--border)', background: 'var(--surface)' }}>
+                <Card.Body style={{ padding: '0.85rem 1rem' }}>
+                  <div className="d-flex justify-content-between align-items-center mb-1 flex-wrap gap-2">
+                    <span style={{ fontWeight: 700, fontSize: '0.85rem', color: 'var(--primary)' }}>
+                      {remark.addedByName || 'User'}
+                    </span>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--text-secondary)' }}>
+                      {remark.createdAt ? new Date(remark.createdAt).toLocaleString('en-GB') : '--'}
+                    </span>
+                  </div>
+                  <div style={{ fontSize: '0.9rem', color: 'var(--text-primary)', whiteSpace: 'pre-wrap' }}>
+                    {remark.text}
+                  </div>
+                </Card.Body>
+              </Card>
+            ))}
+          </div>
+        ) : (
+          <Alert variant="info">No remarks added yet for this candidate.</Alert>
+        )}
+      </div>
+    );
+  };
+
+
+  const openOfflineModal = async () => {
+    setShowOfflineModal(true);
+    if (offlineForms.length === 0) {
+      try {
+        const response = await api.get('/forms');
+        const formsList = (response.data?.forms || []).filter(
+          (f) => f.formType !== 'feedback'
+        );
+        setOfflineForms(formsList);
+      } catch (error) {
+        setToast({ type: 'danger', message: 'Failed to load job forms' });
+      }
+    }
+  };
+
+  const handleCreateOfflineCandidate = async (e) => {
+    e.preventDefault();
+    if (!offlineFormData.formId || !offlineFormData.name.trim() || !offlineFormData.email.trim()) {
+      setToast({ type: 'danger', message: 'Job, candidate name, and email are required' });
+      return;
+    }
+
+    setOfflineSubmitting(true);
+    try {
+      await api.post('/candidates/offline', offlineFormData);
+      setToast({ type: 'success', message: 'Offline application added successfully' });
+      setShowOfflineModal(false);
+      setOfflineFormData({
+        formId: '',
+        name: '',
+        email: '',
+        phone: '',
+        qualification: '',
+        experience: '',
+        notes: ''
+      });
+      fetchCandidates();
+    } catch (error) {
+      setToast({ type: 'danger', message: error.response?.data?.message || 'Failed to add offline application' });
+    } finally {
+      setOfflineSubmitting(false);
+    }
+  };
 
   return (
     <Container fluid className="super-admin-fluid">
       <Row className="mb-4">
         <Col>
-          <div className="d-flex justify-content-between align-items-center">
+          <div className="d-flex justify-content-between align-items-center flex-wrap gap-2">
             <h2>Candidates</h2>
-            <Button
-              variant="outline-primary"
-              onClick={() => setShowDownloadDialog(true)}
-            >
-              <FaDownload className="me-2" />
-              Download Candidate Details
-            </Button>
+            <div className="d-flex gap-2 flex-wrap">
+              {canWrite && (
+                <Button variant="primary" onClick={openOfflineModal}>
+                  + Add Offline Application
+                </Button>
+              )}
+              <Button
+                variant="outline-primary"
+                onClick={() => setShowDownloadDialog(true)}
+              >
+                <FaDownload className="me-2" />
+                Download Candidate Details
+              </Button>
+            </div>
           </div>
           <p>View all candidate submissions, manage candidates, monitor their progress, and review test results and interview feedback.</p>
         </Col>
@@ -1690,7 +2008,7 @@ const CandidateManagement = () => {
             >
               <FaDownload /> Download Filtered Candidates ({filteredCandidates.length})
             </Button>
-            {(campusFilter !== 'all' || categoryFilter !== 'all' || departmentFilter !== 'all' || positionFilter !== 'all' || statusFilter !== 'all' || stageFilter !== 'all' || testStatusFilter !== 'all' || interviewStatusFilter !== 'all' || searchTerm) && (
+            {(campusFilter !== 'all' || categoryFilter !== 'all' || departmentFilter !== 'all' || positionFilter !== 'all' || statusFilter !== 'all' || stageFilter !== 'all' || testStatusFilter !== 'all' || interviewStatusFilter !== 'all' || applicationTypeFilter !== 'all' || searchTerm) && (
               <Button
                 variant="light"
                 size="sm"
@@ -1804,10 +2122,11 @@ const CandidateManagement = () => {
                     style={{ borderRadius: '6px', fontSize: '0.85rem', border: '1px solid var(--border)' }}
                   >
                     <option value="all">All Statuses</option>
-                    <option value="pending">Applied</option>
-                    <option value="approved">Approved</option>
+                    <option value="applied">Applied</option>
                     <option value="shortlisted">Shortlisted</option>
-                    <option value="selected">Selected / Finalized</option>
+                    <option value="attended">Attended</option>
+                    <option value="selected">Selected</option>
+                    <option value="appointed">Appointed</option>
                     <option value="rejected">Rejected</option>
                     <option value="on_hold">On Hold</option>
                   </Form.Select>
@@ -1875,6 +2194,25 @@ const CandidateManagement = () => {
                   </Form.Select>
                 </Form.Group>
               </Col>
+
+              {/* 9. APPLICATION TYPE */}
+              <Col xs={12} sm={6} md={3}>
+                <Form.Group>
+                  <Form.Label style={{ fontSize: '0.72rem', fontWeight: '700', color: 'var(--primary-hover)', textTransform: 'uppercase', letterSpacing: '0.05em', marginBottom: '0.25rem' }}>
+                    APPLICATION TYPE
+                  </Form.Label>
+                  <Form.Select
+                    size="sm"
+                    value={applicationTypeFilter}
+                    onChange={(e) => setApplicationTypeFilter(e.target.value)}
+                    style={{ borderRadius: '6px', fontSize: '0.85rem', border: '1px solid var(--border)' }}
+                  >
+                    <option value="all">All Application Types</option>
+                    <option value="online">Online</option>
+                    <option value="offline">Offline</option>
+                  </Form.Select>
+                </Form.Group>
+              </Col>
             </Row>
           </Card.Body>
         )}
@@ -1899,16 +2237,17 @@ const CandidateManagement = () => {
                   <Table striped hover size="sm" style={{ marginBottom: 0, width: '100%', verticalAlign: 'middle', borderCollapse: 'collapse' }}>
                     <thead style={{ background: 'var(--primary-light)', borderBottom: '2px solid var(--border)' }}>
                       <tr>
-                        <th style={{ width: '105px', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.35rem', whiteSpace: 'nowrap' }}>Candidate ID</th>
-                        <th style={{ width: '13%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem' }}>Name</th>
-                        <th style={{ width: '12%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem', whiteSpace: 'nowrap' }}>Applied On</th>
-                        <th style={{ width: '14%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem' }}>Position</th>
-                        <th style={{ width: '8%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem' }}>Department</th>
-                        <th style={{ width: '8%', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.35rem' }}>Status</th>
-                        <th style={{ width: '13%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem' }}>Workflow</th>
-                        <th style={{ width: '10%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem' }}>Tests</th>
-                        <th style={{ width: '9%', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem' }}>Interviews</th>
-                        <th style={{ width: '9%', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.35rem' }}>Actions</th>
+                        <th style={{ width: '90px', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem', whiteSpace: 'nowrap' }}>Candidate ID</th>
+                        <th style={{ minWidth: '170px', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem', whiteSpace: 'nowrap' }}>Name</th>
+                        <th style={{ width: '95px', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem', whiteSpace: 'nowrap' }}>Applied On</th>
+                        <th style={{ width: '85px', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem', whiteSpace: 'nowrap' }}>Type</th>
+                        <th style={{ minWidth: '150px', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem', whiteSpace: 'nowrap' }}>Position</th>
+                        <th style={{ minWidth: '100px', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem', whiteSpace: 'nowrap' }}>Department</th>
+                        <th style={{ width: '95px', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem', whiteSpace: 'nowrap' }}>Status</th>
+                        <th style={{ minWidth: '165px', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem', whiteSpace: 'nowrap' }}>Workflow</th>
+                        <th style={{ minWidth: '125px', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem', whiteSpace: 'nowrap' }}>Tests</th>
+                        <th style={{ minWidth: '105px', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.5rem', whiteSpace: 'nowrap' }}>Interviews</th>
+                        <th style={{ width: '125px', textAlign: 'center', color: 'var(--primary-hover)', fontWeight: '700', fontSize: '0.75rem', letterSpacing: '0.04em', textTransform: 'uppercase', padding: '0.65rem 0.4rem', whiteSpace: 'nowrap' }}>Actions</th>
                       </tr>
                     </thead>
                     <tbody>
@@ -1933,6 +2272,24 @@ const CandidateManagement = () => {
                               {candidate.createdAt ? new Date(candidate.createdAt).toLocaleDateString('en-GB') : '—'}
                             </div>
                           </td>
+                          <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.4rem' }}>
+                            {(candidate.applicationType || 'online') === 'offline' ? (
+                              <div>
+                                <Badge bg="warning" text="dark" style={{ fontSize: '0.72rem', padding: '0.25rem 0.5rem' }}>
+                                  Offline
+                                </Badge>
+                                {candidate.createdByName && (
+                                  <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
+                                    By: {candidate.createdByName}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <Badge bg="primary" style={{ fontSize: '0.72rem', padding: '0.25rem 0.5rem' }}>
+                                Online
+                              </Badge>
+                            )}
+                          </td>
                           <td style={{ verticalAlign: 'middle', padding: '0.45rem 0.5rem' }}>
                             <div style={{ fontSize: '0.84rem', color: 'var(--text-primary)', fontWeight: 500 }}>
                               {candidate.form?.position || 'N/A'}
@@ -1949,9 +2306,7 @@ const CandidateManagement = () => {
                             )}
                           </td>
                           <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.35rem' }}>
-                            {candidate.finalDecision?.decision === 'selected'
-                              ? <Badge bg="success" style={{ fontSize: '0.72rem', padding: '0.28rem 0.5rem' }}>finalized</Badge>
-                              : getStatusBadge(candidate.status)}
+                            {getStatusBadge(candidate.status)}
                           </td>
                           <td style={{ verticalAlign: 'middle', padding: '0.45rem 0.5rem' }}>
                             <div className="mb-1" style={{ fontSize: '0.75rem' }}>
@@ -2011,9 +2366,21 @@ const CandidateManagement = () => {
                                   <Button
                                     variant="success"
                                     size="sm"
-                                    title="Finalize Candidate"
-                                    disabled={candidate.status === 'selected' || candidate.finalDecision?.decision === 'selected'}
-                                    onClick={() => openDecisionModal(candidate, 'selected')}
+                                    title={
+                                      normalizeCandidateStatus(candidate.status) === 'selected'
+                                        ? 'Mark as Appointed (Joined)'
+                                        : 'Select Candidate (Requires Attended)'
+                                    }
+                                    disabled={
+                                      !['attended', 'selected'].includes(normalizeCandidateStatus(candidate.status))
+                                    }
+                                    onClick={() => {
+                                      if (normalizeCandidateStatus(candidate.status) === 'selected') {
+                                        handleStatusUpdate(candidate._id, 'appointed');
+                                      } else {
+                                        openDecisionModal(candidate, 'selected');
+                                      }
+                                    }}
                                     style={{
                                       display: 'inline-flex',
                                       alignItems: 'center',
@@ -2031,10 +2398,7 @@ const CandidateManagement = () => {
                                     size="sm"
                                     title="Put Candidate On Hold"
                                     disabled={
-                                      candidate.status === 'on_hold' ||
-                                      candidate.finalDecision?.decision === 'on_hold' ||
-                                      candidate.status === 'selected' ||
-                                      candidate.finalDecision?.decision === 'selected'
+                                      ['on_hold', 'selected', 'appointed', 'rejected'].includes(normalizeCandidateStatus(candidate.status))
                                     }
                                     onClick={() => openDecisionModal(candidate, 'on_hold')}
                                     style={{
@@ -2056,12 +2420,7 @@ const CandidateManagement = () => {
                                     variant="outline-danger"
                                     size="sm"
                                     title="Reject Candidate"
-                                    disabled={
-                                      candidate.status === 'rejected' ||
-                                      candidate.finalDecision?.decision === 'rejected' ||
-                                      candidate.status === 'selected' ||
-                                      candidate.finalDecision?.decision === 'selected'
-                                    }
+                                    disabled={normalizeCandidateStatus(candidate.status) === 'rejected'}
                                     onClick={() => openDecisionModal(candidate, 'rejected')}
                                     style={{
                                       display: 'inline-flex',
@@ -2240,50 +2599,180 @@ const CandidateManagement = () => {
         <Modal.Header
           closeButton
           style={{
-            backgroundColor: 'var(--background)',
-            borderBottom: '2px solid var(--border)',
-            padding: '1.25rem 1.5rem'
+            backgroundColor: 'var(--surface)',
+            borderBottom: '1px solid var(--border)',
+            padding: '1rem 1.5rem'
           }}
         >
-          <Modal.Title style={{ color: 'var(--text-primary)', fontWeight: '700', fontSize: '1.5rem' }}>
-            Candidate Profile - {selectedCandidate?.personalDetails?.name}
-          </Modal.Title>
+          <div className="d-flex align-items-center justify-content-between w-100 pe-3">
+            <div style={{ fontSize: '0.82rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
+              Candidates &rsaquo; <span style={{ color: 'var(--text-primary)', fontWeight: 600 }}>Candidate Profile</span>
+            </div>
+            {selectedCandidate && (
+              <Button
+                variant="primary"
+                size="sm"
+                onClick={() => downloadApplicationPdf(selectedCandidate)}
+                disabled={applicationPdfDownloading}
+                className="d-inline-flex align-items-center gap-1"
+                style={{ borderRadius: '8px', fontWeight: 600 }}
+              >
+                {applicationPdfDownloading ? (
+                  <>
+                    <Spinner animation="border" size="sm" />
+                    Preparing PDF...
+                  </>
+                ) : (
+                  <>
+                    <FaDownload size={12} />
+                    Download PDF
+                  </>
+                )}
+              </Button>
+            )}
+          </div>
         </Modal.Header>
         <Modal.Body
           style={{
-            maxHeight: '70vh',
+            maxHeight: '72vh',
             overflowY: 'auto',
             backgroundColor: 'var(--background)',
-            padding: '1.5rem'
+            padding: '1.25rem 1.5rem'
           }}
         >
           {selectedCandidate && (
-            <Tabs
-              defaultActiveKey="personal"
-              className="mb-3"
-              style={{ borderBottom: '2px solid var(--border)' }}
-            >
-              <Tab
-                eventKey="personal"
-                title="Personal & Form Details"
-                style={{ paddingTop: '1rem' }}
+            <>
+              {/* Hero Summary Strip */}
+              <div
+                className="d-flex flex-wrap align-items-center gap-3 mb-3 p-3"
+                style={{
+                  background: 'var(--surface)',
+                  border: '1px solid var(--border)',
+                  borderRadius: '14px',
+                  boxShadow: '0 1px 4px rgba(0,0,0,0.04)'
+                }}
               >
-                {renderPersonalDetailsTab(selectedCandidate)}
-              </Tab>
-              <Tab eventKey="tests" title="Test Results">
-                {renderTestResultsTab(selectedCandidate)}
-              </Tab>
-              <Tab eventKey="interviews" title="Interview Feedback">
-                {renderInterviewFeedbackTab(selectedCandidate)}
-              </Tab>
-            </Tabs>
+                <div
+                  style={{
+                    width: '68px',
+                    height: '68px',
+                    borderRadius: '50%',
+                    background: 'var(--background)',
+                    border: '2px solid var(--border)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'center',
+                    overflow: 'hidden',
+                    flexShrink: 0
+                  }}
+                >
+                  {selectedCandidate.personalDetails?.passportPhoto ? (
+                    <Image
+                      src={selectedCandidate.personalDetails.passportPhoto}
+                      alt={selectedCandidate.personalDetails?.name || 'Candidate'}
+                      style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                      onError={(e) => {
+                        e.target.style.display = 'none';
+                        if (e.target.nextElementSibling) {
+                          e.target.nextElementSibling.style.display = 'flex';
+                        }
+                      }}
+                    />
+                  ) : null}
+                  <div
+                    style={{
+                      display: selectedCandidate.personalDetails?.passportPhoto ? 'none' : 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'center',
+                      width: '100%',
+                      height: '100%',
+                      color: 'var(--text-muted)'
+                    }}
+                  >
+                    <FaUser size={26} />
+                  </div>
+                </div>
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <h4 className="mb-1 fw-bold" style={{ color: 'var(--text-primary)', textTransform: 'uppercase', letterSpacing: '0.01em' }}>
+                    {selectedCandidate.personalDetails?.name || 'Candidate'}
+                  </h4>
+                  <div className="mb-2" style={{ fontSize: '0.84rem', color: 'var(--text-secondary)', fontWeight: 500 }}>
+                    <span style={{ fontWeight: 700, color: 'var(--text-primary)' }}>
+                      {selectedCandidate.candidateNumber || 'No ID'}
+                    </span>
+                    {' | '}
+                    <span>{selectedCandidate.form?.position || 'N/A'} - {selectedCandidate.form?.department || 'N/A'}</span>
+                    {selectedCandidate.form?.campus && (
+                      <>
+                        {' | '}
+                        <span style={{ color: 'var(--primary)', fontWeight: 600 }}>{selectedCandidate.form.campus}</span>
+                      </>
+                    )}
+                  </div>
+                  <div className="d-flex flex-wrap gap-2 align-items-center">
+                    {getStatusBadge(selectedCandidate.status)}
+                    <Badge bg={(selectedCandidate.applicationType || 'online') === 'offline' ? 'warning' : 'primary'} text={(selectedCandidate.applicationType || 'online') === 'offline' ? 'dark' : undefined} style={{ fontSize: '0.72rem', padding: '0.3rem 0.55rem' }}>
+                      {(selectedCandidate.applicationType || 'online') === 'offline' ? 'Offline Application' : 'Online Application'}
+                    </Badge>
+                    {(selectedCandidate.applicationType || 'online') === 'offline' && selectedCandidate.createdByName && (
+                      <Badge bg="light" text="dark" style={{ border: '1px solid var(--border)', fontSize: '0.72rem', padding: '0.3rem 0.55rem' }}>
+                        Created by: {selectedCandidate.createdByName}
+                      </Badge>
+                    )}
+                    {getWorkflowBadge(selectedCandidate.workflow)}
+                  </div>
+                </div>
+              </div>
+
+              {/* Pill Navigation Tabs */}
+              <div className="d-flex flex-wrap gap-2 mb-3 pb-2" style={{ borderBottom: '1px solid var(--border)' }}>
+                {[
+                  { key: 'personal', label: 'Overview', icon: FaUser },
+                  { key: 'tests', label: 'Test Results', icon: FaClipboardList },
+                  { key: 'interviews', label: 'Interview Feedback', icon: FaCalendarAlt },
+                  { key: 'remarks', label: 'Remarks', icon: FaCommentDots }
+                ].map((tabItem) => {
+                  const IconComp = tabItem.icon;
+                  const isActive = profileActiveTab === tabItem.key;
+                  return (
+                    <button
+                      key={tabItem.key}
+                      type="button"
+                      onClick={() => setProfileActiveTab(tabItem.key)}
+                      style={{
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        gap: '0.4rem',
+                        padding: '0.45rem 0.9rem',
+                        borderRadius: '10px',
+                        border: isActive ? '1px solid var(--primary)' : '1px solid transparent',
+                        background: isActive ? 'var(--primary)' : 'transparent',
+                        color: isActive ? '#ffffff' : 'var(--text-secondary)',
+                        fontWeight: 600,
+                        fontSize: '0.84rem',
+                        cursor: 'pointer',
+                        transition: 'all 0.15s ease'
+                      }}
+                    >
+                      <IconComp size={13} />
+                      <span>{tabItem.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {profileActiveTab === 'personal' && renderPersonalDetailsTab(selectedCandidate)}
+              {profileActiveTab === 'tests' && renderTestResultsTab(selectedCandidate)}
+              {profileActiveTab === 'interviews' && renderInterviewFeedbackTab(selectedCandidate)}
+              {profileActiveTab === 'remarks' && renderRemarksTab(selectedCandidate)}
+            </>
           )}
         </Modal.Body>
-        <Modal.Footer style={{ backgroundColor: 'var(--background)', borderTop: '2px solid var(--border)' }}>
+        <Modal.Footer className="d-flex flex-wrap justify-content-between align-items-center gap-2" style={{ backgroundColor: 'var(--background)', borderTop: '2px solid var(--border)' }}>
           {selectedCandidate && (
             <Button
               variant="outline-primary"
-              className="me-auto"
+              size="sm"
               onClick={() => downloadApplicationPdf(selectedCandidate)}
               disabled={applicationPdfDownloading}
             >
@@ -2300,98 +2789,117 @@ const CandidateManagement = () => {
               )}
             </Button>
           )}
-          {selectedCandidate && canWrite && (
-            <>
-              <Button
-                variant="primary"
-                onClick={() => handleMoveToStep(selectedCandidate, 'test')}
-                disabled={
-                  Boolean(movingStep) ||
-                  selectedCandidate.status === 'selected' ||
-                  selectedCandidate.finalDecision?.decision === 'selected' ||
-                  selectedCandidate.status === 'rejected' ||
-                  selectedCandidate.finalDecision?.decision === 'rejected'
-                }
-              >
-                {movingStep === 'test' ? (
-                  <Spinner animation="border" size="sm" className="me-1" />
-                ) : (
-                  <FaClipboardList className="me-1" />
+          <div className="d-flex flex-wrap align-items-center gap-2 ms-auto">
+            {selectedCandidate && canWrite && (
+              <>
+                <Button
+                  variant="primary"
+                  size="sm"
+                  onClick={() => handleMoveToStep(selectedCandidate, 'test')}
+                  disabled={
+                    Boolean(movingStep) ||
+                    ['selected', 'appointed', 'rejected'].includes(normalizeCandidateStatus(selectedCandidate.status))
+                  }
+                >
+                  {movingStep === 'test' ? (
+                    <Spinner animation="border" size="sm" className="me-1" />
+                  ) : (
+                    <FaClipboardList className="me-1" />
+                  )}
+                  Move to Test
+                </Button>
+                <Button
+                  variant="info"
+                  size="sm"
+                  style={{ color: '#ffffff' }}
+                  onClick={() => handleMoveToStep(selectedCandidate, 'interview')}
+                  disabled={
+                    Boolean(movingStep) ||
+                    ['selected', 'appointed', 'rejected'].includes(normalizeCandidateStatus(selectedCandidate.status))
+                  }
+                >
+                  {movingStep === 'interview' ? (
+                    <Spinner animation="border" size="sm" className="me-1" />
+                  ) : (
+                    <FaCalendarAlt className="me-1" />
+                  )}
+                  Move to Interview
+                </Button>
+                {normalizeCandidateStatus(selectedCandidate.status) === 'applied' && (
+                  <Button
+                    variant="warning"
+                    size="sm"
+                    onClick={() => handleStatusUpdate(selectedCandidate._id, 'shortlisted')}
+                    disabled={Boolean(movingStep)}
+                  >
+                    Shortlist for Test
+                  </Button>
                 )}
-                Move to Test
-              </Button>
-              <Button
-                variant="info"
-                style={{ color: '#ffffff' }}
-                onClick={() => handleMoveToStep(selectedCandidate, 'interview')}
-                disabled={
-                  Boolean(movingStep) ||
-                  selectedCandidate.status === 'selected' ||
-                  selectedCandidate.finalDecision?.decision === 'selected' ||
-                  selectedCandidate.status === 'rejected' ||
-                  selectedCandidate.finalDecision?.decision === 'rejected'
-                }
-              >
-                {movingStep === 'interview' ? (
-                  <Spinner animation="border" size="sm" className="me-1" />
-                ) : (
-                  <FaCalendarAlt className="me-1" />
+                {normalizeCandidateStatus(selectedCandidate.status) === 'shortlisted' && (
+                  <Button
+                    variant="info"
+                    size="sm"
+                    style={{ color: '#ffffff' }}
+                    onClick={() => handleStatusUpdate(selectedCandidate._id, 'attended')}
+                    disabled={Boolean(movingStep)}
+                  >
+                    Mark Attended
+                  </Button>
                 )}
-                Move to Interview
-              </Button>
-              <Button
-                variant="success"
-                onClick={() => {
-                  openDecisionModal(selectedCandidate, 'selected');
-                  closeProfileModal();
-                }}
-                disabled={
-                  Boolean(movingStep) ||
-                  selectedCandidate.status === 'selected' ||
-                  selectedCandidate.finalDecision?.decision === 'selected'
-                }
-              >
-                Finalize
-              </Button>
-              <Button
-                variant="outline-warning"
-                onClick={() => {
-                  openDecisionModal(selectedCandidate, 'on_hold');
-                  closeProfileModal();
-                }}
-                disabled={
-                  selectedCandidate.status === 'on_hold' ||
-                  selectedCandidate.finalDecision?.decision === 'on_hold' ||
-                  selectedCandidate.status === 'selected' ||
-                  selectedCandidate.finalDecision?.decision === 'selected'
-                }
-              >
-                Put On Hold
-              </Button>
-              <Button
-                variant="outline-danger"
-                onClick={() => {
-                  openDecisionModal(selectedCandidate, 'rejected');
-                  closeProfileModal();
-                }}
-                disabled={
-                  selectedCandidate.status === 'rejected' ||
-                  selectedCandidate.finalDecision?.decision === 'rejected' ||
-                  selectedCandidate.status === 'selected' ||
-                  selectedCandidate.finalDecision?.decision === 'selected'
-                }
-              >
-                Reject
-              </Button>
-            </>
-          )}
-          <Button
-            variant="secondary"
-            onClick={closeProfileModal}
-            style={{ borderRadius: '6px', padding: '0.5rem 1.5rem' }}
-          >
-            Close
-          </Button>
+                {normalizeCandidateStatus(selectedCandidate.status) === 'attended' && (
+                  <Button
+                    variant="success"
+                    size="sm"
+                    onClick={() => {
+                      openDecisionModal(selectedCandidate, 'selected');
+                      closeProfileModal();
+                    }}
+                    disabled={Boolean(movingStep)}
+                  >
+                    Select / Offer Job
+                  </Button>
+                )}
+                {normalizeCandidateStatus(selectedCandidate.status) === 'selected' && (
+                  <Button
+                    variant="dark"
+                    size="sm"
+                    onClick={() => handleStatusUpdate(selectedCandidate._id, 'appointed')}
+                    disabled={Boolean(movingStep)}
+                  >
+                    Mark Appointed
+                  </Button>
+                )}
+                <Button
+                  variant="outline-warning"
+                  size="sm"
+                  style={{ color: '#92400e', borderColor: '#d97706' }}
+                  onClick={() => {
+                    openDecisionModal(selectedCandidate, 'on_hold');
+                    closeProfileModal();
+                  }}
+                  disabled={
+                    ['on_hold', 'selected', 'appointed', 'rejected'].includes(normalizeCandidateStatus(selectedCandidate.status))
+                  }
+                >
+                  Put On Hold
+                </Button>
+                <Button
+                  variant="outline-danger"
+                  size="sm"
+                  onClick={() => {
+                    openDecisionModal(selectedCandidate, 'rejected');
+                    closeProfileModal();
+                  }}
+                  disabled={normalizeCandidateStatus(selectedCandidate.status) === 'rejected'}
+                >
+                  Reject
+                </Button>
+              </>
+            )}
+            <Button variant="secondary" size="sm" onClick={closeProfileModal}>
+              Close
+            </Button>
+          </div>
         </Modal.Footer>
       </Modal>
 
@@ -2829,10 +3337,11 @@ const CandidateManagement = () => {
                     <Form.Label style={{ fontSize: '0.72rem', fontWeight: '700', color: 'var(--text-secondary)', textTransform: 'uppercase' }}>STATUS</Form.Label>
                     <Form.Select size="sm" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
                       <option value="all">All Statuses</option>
-                      <option value="pending">Pending Review</option>
-                      <option value="approved">Approved</option>
+                      <option value="applied">Applied</option>
                       <option value="shortlisted">Shortlisted</option>
-                      <option value="selected">Selected / Finalized</option>
+                      <option value="attended">Attended</option>
+                      <option value="selected">Selected</option>
+                      <option value="appointed">Appointed</option>
                       <option value="rejected">Rejected</option>
                       <option value="on_hold">On Hold</option>
                     </Form.Select>
@@ -2964,6 +3473,110 @@ const CandidateManagement = () => {
             Close
           </Button>
         </Modal.Footer>
+      </Modal>
+
+      {/* Add Offline Candidate Application Modal */}
+      <Modal show={showOfflineModal} onHide={() => !offlineSubmitting && setShowOfflineModal(false)} centered>
+        <Modal.Header closeButton>
+          <Modal.Title style={{ fontWeight: 700, fontSize: '1.15rem' }}>Add Offline Application</Modal.Title>
+        </Modal.Header>
+        <Form onSubmit={handleCreateOfflineCandidate}>
+          <Modal.Body>
+            <Form.Group className="mb-3">
+              <Form.Label>Job / Position *</Form.Label>
+              <Form.Select
+                value={offlineFormData.formId}
+                onChange={(e) => setOfflineFormData((prev) => ({ ...prev, formId: e.target.value }))}
+                required
+                disabled={offlineSubmitting}
+              >
+                <option value="">Select Job Form</option>
+                {offlineForms.map((f) => (
+                  <option key={f._id} value={f._id}>
+                    {f.title} — {f.position} ({f.department})
+                  </option>
+                ))}
+              </Form.Select>
+            </Form.Group>
+            <Form.Group className="mb-3">
+              <Form.Label>Candidate Name *</Form.Label>
+              <Form.Control
+                type="text"
+                value={offlineFormData.name}
+                onChange={(e) => setOfflineFormData((prev) => ({ ...prev, name: e.target.value }))}
+                placeholder="Enter candidate full name"
+                required
+                disabled={offlineSubmitting}
+              />
+            </Form.Group>
+            <Form.Group className="mb-3">
+              <Form.Label>Email *</Form.Label>
+              <Form.Control
+                type="email"
+                value={offlineFormData.email}
+                onChange={(e) => setOfflineFormData((prev) => ({ ...prev, email: e.target.value }))}
+                placeholder="Enter candidate email"
+                required
+                disabled={offlineSubmitting}
+              />
+            </Form.Group>
+            <Form.Group className="mb-3">
+              <Form.Label>Phone Number</Form.Label>
+              <Form.Control
+                type="text"
+                value={offlineFormData.phone}
+                onChange={(e) => setOfflineFormData((prev) => ({ ...prev, phone: e.target.value }))}
+                placeholder="Enter phone number"
+                disabled={offlineSubmitting}
+              />
+            </Form.Group>
+            <Row className="g-2 mb-3">
+              <Col sm={6}>
+                <Form.Group>
+                  <Form.Label>Qualification</Form.Label>
+                  <Form.Control
+                    type="text"
+                    value={offlineFormData.qualification}
+                    onChange={(e) => setOfflineFormData((prev) => ({ ...prev, qualification: e.target.value }))}
+                    placeholder="e.g. M.Tech, Ph.D"
+                    disabled={offlineSubmitting}
+                  />
+                </Form.Group>
+              </Col>
+              <Col sm={6}>
+                <Form.Group>
+                  <Form.Label>Experience</Form.Label>
+                  <Form.Control
+                    type="text"
+                    value={offlineFormData.experience}
+                    onChange={(e) => setOfflineFormData((prev) => ({ ...prev, experience: e.target.value }))}
+                    placeholder="e.g. 3 years"
+                    disabled={offlineSubmitting}
+                  />
+                </Form.Group>
+              </Col>
+            </Row>
+            <Form.Group>
+              <Form.Label>Notes</Form.Label>
+              <Form.Control
+                as="textarea"
+                rows={2}
+                value={offlineFormData.notes}
+                onChange={(e) => setOfflineFormData((prev) => ({ ...prev, notes: e.target.value }))}
+                placeholder="Optional notes about this offline application"
+                disabled={offlineSubmitting}
+              />
+            </Form.Group>
+          </Modal.Body>
+          <Modal.Footer>
+            <Button variant="secondary" onClick={() => setShowOfflineModal(false)} disabled={offlineSubmitting}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={offlineSubmitting}>
+              {offlineSubmitting ? 'Saving...' : 'Save Offline Application'}
+            </Button>
+          </Modal.Footer>
+        </Form>
       </Modal>
 
       <ToastNotificationContainer

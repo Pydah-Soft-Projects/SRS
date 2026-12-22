@@ -989,6 +989,10 @@ router.post('/:id/feedback', authenticateToken, requirePanelMember, async (req, 
       candidate.interviewFeedback.push(feedbackData);
     }
 
+    if (['pending', 'applied', 'approved', 'shortlisted', 'on_hold'].includes((candidate.status || 'applied').toLowerCase())) {
+      candidate.status = 'attended';
+    }
+
     await candidate.save();
 
     // Update interview candidate status if all panel members have submitted feedback
@@ -1107,6 +1111,10 @@ router.post('/feedback/:token', async (req, res) => {
       candidate.interviewFeedback[existingFeedbackIndex] = feedbackData;
     } else {
       candidate.interviewFeedback.push(feedbackData);
+    }
+
+    if (['pending', 'applied', 'approved', 'shortlisted', 'on_hold'].includes((candidate.status || 'applied').toLowerCase())) {
+      candidate.status = 'attended';
     }
 
     await candidate.save();

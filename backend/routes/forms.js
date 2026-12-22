@@ -782,6 +782,8 @@ router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
       user: user._id,
       form: form._id,
       ...(candidateNumber ? { candidateNumber } : {}),
+      applicationType: 'online',
+      status: 'applied',
       applicationData: candidateData || {},
       documents: []
     });

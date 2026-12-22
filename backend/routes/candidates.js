@@ -969,7 +969,7 @@ router.get('/:id', authenticateToken, async (req, res) => {
   try {
     const candidate = await Candidate.findById(req.params.id)
       .populate('user', 'name email profile')
-      .populate('form', 'title position department requirements')
+      .populate('form', 'title position department campus requirements')
       .populate('testResults.test', 'title')
       .populate('interviewFeedback.interview', 'title round type')
       .populate('interviewFeedback.panelMember', 'name email');
@@ -1054,6 +1054,10 @@ router.get('/:id', authenticateToken, async (req, res) => {
       _id: candidate._id,
       user: candidate.user,
       form: candidate.form,
+      candidateNumber: candidate.candidateNumber || '',
+      applicationType: candidate.applicationType || 'online',
+      createdByName: candidate.createdByName || '',
+      remarks: candidate.remarks || [],
       status: candidate.status,
       applicationData: candidate.applicationData,
       createdAt: candidate.createdAt,
@@ -1482,6 +1486,23 @@ const generateCandidateNumber = async () => {
   return `${prefix}${sequence.toString().padStart(3, '0')}`;
 };
 
+const normalizeWorkflowStatus = (status) => {
+  const s = String(status || 'applied').toLowerCase().trim();
+  if (s === 'pending') return 'applied';
+  if (s === 'approved') return 'shortlisted';
+  return s;
+};
+
+const ALLOWED_STATUS_FLOW = {
+  applied: ['shortlisted', 'rejected', 'on_hold'],
+  shortlisted: ['attended', 'rejected', 'on_hold'],
+  attended: ['selected', 'rejected', 'on_hold'],
+  selected: ['appointed', 'rejected', 'on_hold'],
+  appointed: ['rejected'],
+  on_hold: ['applied', 'shortlisted', 'attended', 'selected', 'rejected'],
+  rejected: []
+};
+
 // Update candidate status (Super Admin only)
 router.put('/:id/status', authenticateToken, requireSuperAdminOrWritePermission('candidates.manage'), async (req, res) => {
   try {
@@ -1493,8 +1514,24 @@ router.put('/:id/status', authenticateToken, requireSuperAdminOrWritePermission(
       return res.status(404).json({ message: 'Candidate not found' });
     }
 
-    // Generate unique candidate number when status changes to approved (if not already assigned)
-    if (status === 'approved' && !candidate.candidateNumber) {
+    const currentNorm = normalizeWorkflowStatus(candidate.status);
+    const nextNorm = normalizeWorkflowStatus(status);
+
+    if (!Object.prototype.hasOwnProperty.call(ALLOWED_STATUS_FLOW, nextNorm)) {
+      return res.status(400).json({ message: `Invalid status "${status}".` });
+    }
+
+    if (currentNorm !== nextNorm) {
+      const allowedNext = ALLOWED_STATUS_FLOW[currentNorm] || [];
+      if (!allowedNext.includes(nextNorm)) {
+        return res.status(400).json({
+          message: `Cannot change status from "${currentNorm}" to "${nextNorm}". Required flow: Applied -> Shortlisted -> Attended -> Selected -> Appointed (or Rejected at any stage).`
+        });
+      }
+    }
+
+    // Generate unique candidate number when status changes to approved/shortlisted (if not already assigned)
+    if ((status === 'approved' || nextNorm === 'shortlisted') && !candidate.candidateNumber) {
       try {
         candidate.candidateNumber = await generateCandidateNumber();
         console.log(`✅ Generated candidate number: ${candidate.candidateNumber} for candidate ${candidate._id}`);
@@ -1504,8 +1541,8 @@ router.put('/:id/status', authenticateToken, requireSuperAdminOrWritePermission(
       }
     }
 
-    // Update candidate status
-    candidate.status = status;
+    // Update candidate status using normalized flow value (keep legacy 'approved' if explicitly passed)
+    candidate.status = status === 'approved' ? 'shortlisted' : nextNorm;
     await candidate.save();
 
     // Ensure user has candidate role when approved
@@ -1553,6 +1590,13 @@ router.put('/:id/final-decision', authenticateToken, requireSuperAdminOrWritePer
 
     if (!candidate) {
       return res.status(404).json({ message: 'Candidate not found' });
+    }
+
+    const currentNorm = normalizeWorkflowStatus(candidate.status);
+    if (decision === 'selected' && !['attended', 'selected'].includes(currentNorm)) {
+      return res.status(400).json({
+        message: 'Candidate must be in Attended stage before being Selected. Required flow: Applied -> Shortlisted -> Attended -> Selected -> Appointed.'
+      });
     }
 
     candidate.finalDecision = {
@@ -1837,6 +1881,114 @@ router.get('/export/all', authenticateToken, requireSuperAdminOrPermission('cand
   } catch (error) {
     console.error('Export error:', error);
     res.status(500).json({ message: 'Server error exporting data' });
+  }
+});
+
+// Create offline candidate application (Super Admin / Sub Admin with write permission)
+router.post('/offline', authenticateToken, requireSuperAdminOrWritePermission('candidates.manage'), async (req, res) => {
+  try {
+    const { formId, name, email, phone, qualification, experience, notes } = req.body || {};
+
+    if (!formId || !name || !email) {
+      return res.status(400).json({ message: 'Job form, candidate name, and email are required' });
+    }
+
+    const RecruitmentForm = require('../models/RecruitmentForm');
+    const User = require('../models/User');
+
+    const form = await RecruitmentForm.findById(formId);
+    if (!form) {
+      return res.status(404).json({ message: 'Selected job form not found' });
+    }
+
+    const normalizedEmail = String(email).toLowerCase().trim();
+    const trimmedName = String(name).trim();
+
+    let user = await User.findOne({ email: normalizedEmail });
+    if (!user) {
+      user = new User({
+        name: trimmedName,
+        email: normalizedEmail,
+        password: normalizedEmail,
+        role: 'candidate'
+      });
+      await user.save();
+    } else if (user.role !== 'candidate') {
+      user.role = 'candidate';
+      await user.save();
+    }
+
+    let candidateNumber;
+    try {
+      candidateNumber = await generateCandidateNumber();
+    } catch (err) {
+      console.error('Error generating candidate number for offline application:', err);
+    }
+
+    const applicationData = {
+      name: trimmedName,
+      email: normalizedEmail,
+      ...(phone ? { phone: String(phone).trim() } : {}),
+      ...(qualification ? { qualification: String(qualification).trim() } : {}),
+      ...(experience ? { experience: String(experience).trim() } : {}),
+      ...(notes ? { notes: String(notes).trim() } : {})
+    };
+
+    const candidate = new Candidate({
+      user: user._id,
+      form: form._id,
+      ...(candidateNumber ? { candidateNumber } : {}),
+      applicationType: 'offline',
+      status: 'applied',
+      createdBy: req.user._id,
+      createdByName: req.user.name || req.user.email || 'User',
+      applicationData,
+      documents: []
+    });
+
+    await candidate.save();
+
+    res.status(201).json({
+      candidate,
+      message: 'Offline candidate application added successfully'
+    });
+  } catch (error) {
+    console.error('Error creating offline candidate:', error);
+    res.status(500).json({ message: 'Server error creating offline candidate application' });
+  }
+});
+
+// Add candidate remark with username and timestamp
+router.post('/:id/remarks', authenticateToken, requireSuperAdminOrWritePermission('candidates.manage'), async (req, res) => {
+  try {
+    const text = typeof req.body?.text === 'string' ? req.body.text.trim() : '';
+    if (!text) {
+      return res.status(400).json({ message: 'Remark text is required' });
+    }
+
+    const candidate = await Candidate.findById(req.params.id);
+    if (!candidate) {
+      return res.status(404).json({ message: 'Candidate not found' });
+    }
+
+    const remarkEntry = {
+      text,
+      addedBy: req.user._id,
+      addedByName: req.user.name || req.user.email || 'User',
+      createdAt: new Date()
+    };
+
+    candidate.remarks = candidate.remarks || [];
+    candidate.remarks.push(remarkEntry);
+    await candidate.save();
+
+    res.status(201).json({
+      remarks: candidate.remarks,
+      message: 'Remark added successfully'
+    });
+  } catch (error) {
+    console.error('Error adding candidate remark:', error);
+    res.status(500).json({ message: 'Server error adding candidate remark' });
   }
 });
 

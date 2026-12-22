@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import styled from 'styled-components';
 import { Table, Badge, Button as BsButton } from 'react-bootstrap';
-import { FaPlus, FaEdit, FaTrash, FaTag, FaBuilding } from 'react-icons/fa';
+import { FaPlus, FaEdit, FaTrash, FaTag, FaBuilding, FaSyncAlt, FaGraduationCap } from 'react-icons/fa';
 import api from '../../services/api';
 import LoadingSpinner from '../LoadingSpinner';
 import ToastNotificationContainer from '../ToastNotificationContainer';
@@ -265,6 +265,10 @@ const Alert = styled.div`
 
 const CourseManagement = () => {
   const [courses, setCourses] = useState([]);
+  const [sdmsColleges, setSdmsColleges] = useState([]);
+  const [sdmsCourses, setSdmsCourses] = useState([]);
+  const [sdmsLoading, setSdmsLoading] = useState(true);
+  const [sdmsError, setSdmsError] = useState('');
   const [showAddDeptModal, setShowAddDeptModal] = useState(false);
   const [showEditDeptModal, setShowEditDeptModal] = useState(false);
   const [showRenameCampusModal, setShowRenameCampusModal] = useState(false);
@@ -279,6 +283,7 @@ const CourseManagement = () => {
 
   useEffect(() => {
     fetchCourses();
+    fetchSdmsData();
   }, []);
 
   const fetchCourses = async () => {
@@ -290,6 +295,21 @@ const CourseManagement = () => {
       console.error('Courses fetch error:', error);
     } finally {
       setLoading(false);
+    }
+  };
+
+  const fetchSdmsData = async () => {
+    setSdmsLoading(true);
+    setSdmsError('');
+    try {
+      const response = await api.get('/courses/sdms');
+      setSdmsColleges(response.data.colleges || []);
+      setSdmsCourses(response.data.courses || []);
+    } catch (error) {
+      console.error('SDMS fetch error:', error);
+      setSdmsError('Failed to fetch courses and branches from SDMS.');
+    } finally {
+      setSdmsLoading(false);
     }
   };
 
@@ -604,6 +624,155 @@ const CourseManagement = () => {
             })}
           </tbody>
         </Table>
+      </div>
+
+      {/* SDMS Colleges */}
+      <div className="table-responsive bg-white rounded shadow-sm border p-3">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div>
+            <h5 className="mb-1 fw-bold d-flex align-items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+              <FaBuilding style={{ color: 'var(--primary)' }} />
+               Colleges
+            </h5>
+            <div className="small" style={{ color: 'var(--text-secondary)' }}>
+              {sdmsColleges.length} colleges
+            </div>
+          </div>
+          <BsButton
+            size="sm"
+            variant="outline-primary"
+            onClick={fetchSdmsData}
+            disabled={sdmsLoading}
+            className="d-inline-flex align-items-center gap-2 fw-semibold"
+          >
+            <FaSyncAlt /> {sdmsLoading ? 'Syncing...' : 'Refresh'}
+          </BsButton>
+        </div>
+
+        {sdmsError ? (
+          <Alert $variant="warning">{sdmsError}</Alert>
+        ) : sdmsLoading ? (
+          <div className="py-4 text-center small" style={{ color: 'var(--text-secondary)' }}>
+            Loading colleges...
+          </div>
+        ) : sdmsColleges.length === 0 ? (
+          <div className="py-4 text-center small" style={{ color: 'var(--text-secondary)' }}>
+            No colleges found.
+          </div>
+        ) : (
+          <Table hover className="align-middle mb-0">
+            <thead className="bg-light">
+              <tr>
+                <th className="py-3 px-3">Code</th>
+                <th className="py-3 px-3">College Name</th>
+                <th className="py-3 px-3">Address</th>
+                <th className="py-3 px-3">Website</th>
+                <th className="py-3 px-3 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sdmsColleges.map((college) => (
+                <tr key={college.id}>
+                  <td className="px-3" style={{ width: '120px' }}>
+                    <Badge bg="primary" className="px-2 py-1">
+                      {college.code || 'N/A'}
+                    </Badge>
+                  </td>
+                  <td className="px-3 fw-bold text-dark">
+                    {college.name}
+                  </td>
+                  <td className="px-3 small text-muted">
+                    {college.address || '—'}
+                  </td>
+                  <td className="px-3 small">
+                    {college.website || '—'}
+                  </td>
+                  <td className="px-3 text-center" style={{ width: '110px' }}>
+                    <Badge bg={college.isActive !== false ? 'success' : 'secondary'}>
+                      {college.isActive !== false ? 'Active' : 'Inactive'}
+                    </Badge>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </Table>
+        )}
+      </div>
+
+      {/* SDMS Courses & Branches */}
+      <div className="table-responsive bg-white rounded shadow-sm border p-3">
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2 mb-3">
+          <div>
+            <h5 className="mb-1 fw-bold d-flex align-items-center gap-2" style={{ color: 'var(--text-primary)' }}>
+              <FaGraduationCap style={{ color: 'var(--primary)' }} />
+              Courses &amp; Branches
+            </h5>
+            <div className="small" style={{ color: 'var(--text-secondary)' }}>
+              {sdmsCourses.length} courses
+            </div>
+          </div>
+        </div>
+
+        {sdmsError ? (
+          <Alert $variant="warning">{sdmsError}</Alert>
+        ) : sdmsLoading ? (
+          <div className="py-4 text-center small" style={{ color: 'var(--text-secondary)' }}>
+            Loading courses and branches...
+          </div>
+        ) : sdmsCourses.length === 0 ? (
+          <div className="py-4 text-center small" style={{ color: 'var(--text-secondary)' }}>
+            No courses found.
+          </div>
+        ) : (
+          <Table hover className="align-middle mb-0">
+            <thead className="bg-light">
+              <tr>
+                <th className="py-3 px-3">Course</th>
+                <th className="py-3 px-3 text-center">Level</th>
+                <th className="py-3 px-3">Branches</th>
+                <th className="py-3 px-3 text-center">Total Branches</th>
+              </tr>
+            </thead>
+            <tbody>
+              {sdmsCourses.map((course, idx) => {
+                const activeBranches = (course.branches || []).filter((b) => b.isActive !== false);
+                return (
+                  <tr key={`${course.name}-${idx}`}>
+                    <td className="px-3 fw-bold text-dark" style={{ width: '240px' }}>
+                      {course.name}
+                    </td>
+                    <td className="px-3 text-center" style={{ width: '110px' }}>
+                      <Badge bg="secondary" className="text-uppercase">
+                        {course.level || 'N/A'}
+                      </Badge>
+                    </td>
+                    <td className="px-3">
+                      {activeBranches.length > 0 ? (
+                        <div className="d-flex flex-wrap gap-2 align-items-center">
+                          {activeBranches.map((branch, bIdx) => (
+                            <span
+                              key={`${branch.name}-${bIdx}`}
+                              className="border rounded-pill px-3 py-1 bg-light text-dark small fw-medium shadow-sm"
+                            >
+                              {branch.name}
+                            </span>
+                          ))}
+                        </div>
+                      ) : (
+                        <span className="text-muted fst-italic small">No branches</span>
+                      )}
+                    </td>
+                    <td className="px-3 text-center" style={{ width: '140px' }}>
+                      <Badge bg="info" className="px-3 py-2 fs-6">
+                        {activeBranches.length}
+                      </Badge>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </Table>
+        )}
       </div>
 
       {/* Add Department Modal */}

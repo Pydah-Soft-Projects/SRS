@@ -55,7 +55,7 @@ const Sidebar = ({ isOpen, toggleSidebar, isMobile }) => {
         title: 'Navigation',
         items: [
           { path: '/super-admin', icon: LayoutDashboard, label: 'Dashboard' },
-          { path: '/super-admin/creation', icon: FileText, label: 'Jobs' },
+          { path: '/super-admin/creation', icon: FileText, label: 'Job Titles' },
           { path: '/super-admin/candidates', icon: Users, label: 'Candidates' },
           { path: '/super-admin/tests', icon: ClipboardList, label: 'Test Management' },
           { path: '/super-admin/interviews', icon: Calendar, label: 'Interview Management' },
