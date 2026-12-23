@@ -688,10 +688,30 @@ router.get('/public/:uniqueLink', async (req, res) => {
   }
 });
 
-// Submit form response (public endpoint for candidates) with optional file uploads
+// Submit form response (public endpoint for candidates, or authenticated offline submission) with optional file uploads
 const upload = multer({ dest: path.join(os.tmpdir(), 'uploads') });
 router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
   try {
+    // Check if request is from a logged-in user (after login -> offline, without login -> online)
+    let loggedInUser = null;
+    const authHeader = req.headers.authorization;
+    if (authHeader && authHeader.startsWith('Bearer ')) {
+      try {
+        const jwt = require('jsonwebtoken');
+        const UserModel = require('../models/User');
+        const token = authHeader.slice(7).trim();
+        const decoded = jwt.verify(token, process.env.JWT_SECRET || 'your_jwt_secret');
+        if (decoded?.userId) {
+          const foundUser = await UserModel.findById(decoded.userId).select('_id name email role isActive');
+          if (foundUser && foundUser.isActive) {
+            loggedInUser = foundUser;
+          }
+        }
+      } catch (_) {
+        // Invalid/expired token -> treat as unauthenticated online submission
+      }
+    }
+
     const form = await RecruitmentForm.findOne({
       uniqueLink: req.params.uniqueLink
     });
@@ -706,7 +726,8 @@ router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
       await form.save();
     }
 
-    if (!form.isActive || isClosed) {
+    const isAdminUser = loggedInUser && ['super_admin', 'sub_admin'].includes(loggedInUser.role);
+    if ((!form.isActive || isClosed) && !isAdminUser) {
       return res.status(403).json({ message: 'This job application is closed or no longer accepting submissions.' });
     }
 
@@ -777,12 +798,18 @@ router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
       console.error('Error generating candidate number on submission:', err);
     }
 
+    const applicationType = loggedInUser ? 'offline' : 'online';
+
     // Create candidate submission (initially without documents if files exist)
     const candidate = new Candidate({
       user: user._id,
       form: form._id,
       ...(candidateNumber ? { candidateNumber } : {}),
-      applicationType: 'online',
+      applicationType,
+      ...(loggedInUser ? {
+        createdBy: loggedInUser._id,
+        createdByName: loggedInUser.name || loggedInUser.email || 'User'
+      } : {}),
       status: 'applied',
       applicationData: candidateData || {},
       documents: []

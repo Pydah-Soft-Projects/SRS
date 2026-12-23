@@ -211,14 +211,13 @@ const CandidateManagement = () => {
   const [offlineForms, setOfflineForms] = useState([]);
   const [offlineSubmitting, setOfflineSubmitting] = useState(false);
   const [offlineFormData, setOfflineFormData] = useState({
+    category: '',
     formId: '',
     name: '',
-    email: '',
-    phone: '',
-    qualification: '',
-    experience: '',
-    notes: ''
+    email: ''
   });
+  const [offlineFieldValues, setOfflineFieldValues] = useState({});
+  const [offlineDetailsCandidate, setOfflineDetailsCandidate] = useState(null);
   const [showDownloadDialog, setShowDownloadDialog] = useState(false);
   const [applicationPdfDownloading, setApplicationPdfDownloading] = useState(false);
 
@@ -1746,27 +1745,88 @@ const CandidateManagement = () => {
     }
   };
 
+  const filteredOfflineForms = useMemo(() => {
+    if (!offlineFormData.category) return [];
+    return offlineForms.filter((f) => {
+      const cat = (f.formCategory || '').toLowerCase();
+      return cat === offlineFormData.category;
+    });
+  }, [offlineForms, offlineFormData.category]);
+
+  const selectedOfflineForm = useMemo(
+    () => filteredOfflineForms.find((f) => f._id === offlineFormData.formId) || null,
+    [filteredOfflineForms, offlineFormData.formId]
+  );
+
+  const handleOfflineCategorySelect = (category) => {
+    setOfflineFormData((prev) => ({ ...prev, category, formId: '' }));
+    setOfflineFieldValues({});
+  };
+
+  const handleOfflineFormSelect = (formId) => {
+    setOfflineFormData((prev) => ({ ...prev, formId }));
+    const chosen = offlineForms.find((f) => f._id === formId);
+    const initial = {};
+    (chosen?.formFields || []).forEach((field) => {
+      initial[field.fieldName] = field.fieldType === 'checkbox' ? [] : '';
+    });
+    setOfflineFieldValues(initial);
+  };
+
   const handleCreateOfflineCandidate = async (e) => {
     e.preventDefault();
-    if (!offlineFormData.formId || !offlineFormData.name.trim() || !offlineFormData.email.trim()) {
+    if (!selectedOfflineForm || !offlineFormData.name.trim() || !offlineFormData.email.trim()) {
       setToast({ type: 'danger', message: 'Job, candidate name, and email are required' });
       return;
     }
 
     setOfflineSubmitting(true);
     try {
-      await api.post('/candidates/offline', offlineFormData);
+      const excluded = ['fullname', 'email', 'name'];
+      const cleanedData = {};
+      Object.entries(offlineFieldValues).forEach(([key, value]) => {
+        if (!excluded.includes(key.toLowerCase())) {
+          cleanedData[key] = value;
+        }
+      });
+
+      const hasFiles = Object.values(cleanedData).some(
+        (v) => v instanceof File || (Array.isArray(v) && v.length > 0 && v[0] instanceof File)
+      );
+
+      const userDetails = {
+        name: offlineFormData.name.trim(),
+        email: offlineFormData.email.trim()
+      };
+
+      if (hasFiles) {
+        const fd = new FormData();
+        const nonFileData = {};
+        Object.entries(cleanedData).forEach(([key, value]) => {
+          if (value instanceof File) {
+            fd.append(key, value, value.name);
+          } else if (Array.isArray(value) && value.length > 0 && value[0] instanceof File) {
+            value.forEach((f) => fd.append(key, f, f.name));
+          } else {
+            nonFileData[key] = value;
+          }
+        });
+        fd.append('candidateData', JSON.stringify(nonFileData));
+        fd.append('userDetails', JSON.stringify(userDetails));
+        await api.post(`/forms/public/${selectedOfflineForm.uniqueLink}/submit`, fd, {
+          headers: { 'Content-Type': 'multipart/form-data' }
+        });
+      } else {
+        await api.post(`/forms/public/${selectedOfflineForm.uniqueLink}/submit`, {
+          candidateData: cleanedData,
+          userDetails
+        });
+      }
+
       setToast({ type: 'success', message: 'Offline application added successfully' });
       setShowOfflineModal(false);
-      setOfflineFormData({
-        formId: '',
-        name: '',
-        email: '',
-        phone: '',
-        qualification: '',
-        experience: '',
-        notes: ''
-      });
+      setOfflineFormData({ category: '', formId: '', name: '', email: '' });
+      setOfflineFieldValues({});
       fetchCandidates();
     } catch (error) {
       setToast({ type: 'danger', message: error.response?.data?.message || 'Failed to add offline application' });
@@ -2274,16 +2334,16 @@ const CandidateManagement = () => {
                           </td>
                           <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.4rem' }}>
                             {(candidate.applicationType || 'online') === 'offline' ? (
-                              <div>
-                                <Badge bg="warning" text="dark" style={{ fontSize: '0.72rem', padding: '0.25rem 0.5rem' }}>
-                                  Offline
-                                </Badge>
-                                {candidate.createdByName && (
-                                  <div style={{ fontSize: '0.7rem', color: 'var(--text-secondary)', marginTop: '2px' }}>
-                                    By: {candidate.createdByName}
-                                  </div>
-                                )}
-                              </div>
+                              <Badge
+                                bg="warning"
+                                text="dark"
+                                role="button"
+                                title="Click to view offline application details"
+                                onClick={() => setOfflineDetailsCandidate(candidate)}
+                                style={{ fontSize: '0.72rem', padding: '0.28rem 0.55rem', cursor: 'pointer' }}
+                              >
+                                Offline
+                              </Badge>
                             ) : (
                               <Badge bg="primary" style={{ fontSize: '0.72rem', padding: '0.25rem 0.5rem' }}>
                                 Online
@@ -3476,107 +3536,329 @@ const CandidateManagement = () => {
       </Modal>
 
       {/* Add Offline Candidate Application Modal */}
-      <Modal show={showOfflineModal} onHide={() => !offlineSubmitting && setShowOfflineModal(false)} centered>
+      <Modal show={showOfflineModal} onHide={() => !offlineSubmitting && setShowOfflineModal(false)} size="lg" centered>
         <Modal.Header closeButton>
           <Modal.Title style={{ fontWeight: 700, fontSize: '1.15rem' }}>Add Offline Application</Modal.Title>
         </Modal.Header>
         <Form onSubmit={handleCreateOfflineCandidate}>
-          <Modal.Body>
-            <Form.Group className="mb-3">
-              <Form.Label>Job / Position *</Form.Label>
-              <Form.Select
-                value={offlineFormData.formId}
-                onChange={(e) => setOfflineFormData((prev) => ({ ...prev, formId: e.target.value }))}
-                required
-                disabled={offlineSubmitting}
-              >
-                <option value="">Select Job Form</option>
-                {offlineForms.map((f) => (
-                  <option key={f._id} value={f._id}>
-                    {f.title} — {f.position} ({f.department})
-                  </option>
-                ))}
-              </Form.Select>
-            </Form.Group>
-            <Form.Group className="mb-3">
-              <Form.Label>Candidate Name *</Form.Label>
-              <Form.Control
-                type="text"
-                value={offlineFormData.name}
-                onChange={(e) => setOfflineFormData((prev) => ({ ...prev, name: e.target.value }))}
-                placeholder="Enter candidate full name"
-                required
-                disabled={offlineSubmitting}
-              />
-            </Form.Group>
-            <Form.Group className="mb-3">
-              <Form.Label>Email *</Form.Label>
-              <Form.Control
-                type="email"
-                value={offlineFormData.email}
-                onChange={(e) => setOfflineFormData((prev) => ({ ...prev, email: e.target.value }))}
-                placeholder="Enter candidate email"
-                required
-                disabled={offlineSubmitting}
-              />
-            </Form.Group>
-            <Form.Group className="mb-3">
-              <Form.Label>Phone Number</Form.Label>
-              <Form.Control
-                type="text"
-                value={offlineFormData.phone}
-                onChange={(e) => setOfflineFormData((prev) => ({ ...prev, phone: e.target.value }))}
-                placeholder="Enter phone number"
-                disabled={offlineSubmitting}
-              />
-            </Form.Group>
-            <Row className="g-2 mb-3">
-              <Col sm={6}>
+          <Modal.Body style={{ maxHeight: '72vh', overflowY: 'auto' }}>
+            <Row className="g-3 mb-3">
+              <Col md={offlineFormData.category ? 4 : 12}>
                 <Form.Group>
-                  <Form.Label>Qualification</Form.Label>
-                  <Form.Control
-                    type="text"
-                    value={offlineFormData.qualification}
-                    onChange={(e) => setOfflineFormData((prev) => ({ ...prev, qualification: e.target.value }))}
-                    placeholder="e.g. M.Tech, Ph.D"
+                  <Form.Label style={{ fontWeight: 600 }}>Category *</Form.Label>
+                  <Form.Select
+                    value={offlineFormData.category}
+                    onChange={(e) => handleOfflineCategorySelect(e.target.value)}
+                    required
                     disabled={offlineSubmitting}
-                  />
+                  >
+                    <option value="">Select Teaching / Non-Teaching</option>
+                    <option value="teaching">Teaching</option>
+                    <option value="non_teaching">Non-Teaching</option>
+                  </Form.Select>
                 </Form.Group>
               </Col>
-              <Col sm={6}>
-                <Form.Group>
-                  <Form.Label>Experience</Form.Label>
-                  <Form.Control
-                    type="text"
-                    value={offlineFormData.experience}
-                    onChange={(e) => setOfflineFormData((prev) => ({ ...prev, experience: e.target.value }))}
-                    placeholder="e.g. 3 years"
-                    disabled={offlineSubmitting}
-                  />
-                </Form.Group>
-              </Col>
+              {offlineFormData.category && (
+                <Col md={8}>
+                  <Form.Group>
+                    <Form.Label style={{ fontWeight: 600 }}>Job / Position *</Form.Label>
+                    <Form.Select
+                      value={offlineFormData.formId}
+                      onChange={(e) => handleOfflineFormSelect(e.target.value)}
+                      required
+                      disabled={offlineSubmitting}
+                    >
+                      <option value="">Select Job Position</option>
+                      {filteredOfflineForms.map((f) => {
+                        const posLabel = f.position && f.position !== f.title ? ` — ${f.position}` : '';
+                        const deptLabel = f.department ? ` (${f.department})` : '';
+                        return (
+                          <option key={f._id} value={f._id}>
+                            {f.title}{posLabel}{deptLabel}
+                          </option>
+                        );
+                      })}
+                    </Form.Select>
+                  </Form.Group>
+                </Col>
+              )}
             </Row>
-            <Form.Group>
-              <Form.Label>Notes</Form.Label>
-              <Form.Control
-                as="textarea"
-                rows={2}
-                value={offlineFormData.notes}
-                onChange={(e) => setOfflineFormData((prev) => ({ ...prev, notes: e.target.value }))}
-                placeholder="Optional notes about this offline application"
-                disabled={offlineSubmitting}
-              />
-            </Form.Group>
+
+            {selectedOfflineForm ? (
+              <>
+                <Row className="g-3 mb-3">
+                  <Col md={6}>
+                    <Form.Group>
+                      <Form.Label style={{ fontWeight: 600 }}>Candidate Name *</Form.Label>
+                      <Form.Control
+                        type="text"
+                        value={offlineFormData.name}
+                        onChange={(e) => setOfflineFormData((prev) => ({ ...prev, name: e.target.value }))}
+                        placeholder="Enter candidate full name"
+                        required
+                        disabled={offlineSubmitting}
+                      />
+                    </Form.Group>
+                  </Col>
+                  <Col md={6}>
+                    <Form.Group>
+                      <Form.Label style={{ fontWeight: 600 }}>Email *</Form.Label>
+                      <Form.Control
+                        type="email"
+                        value={offlineFormData.email}
+                        onChange={(e) => setOfflineFormData((prev) => ({ ...prev, email: e.target.value }))}
+                        placeholder="Enter candidate email"
+                        required
+                        disabled={offlineSubmitting}
+                      />
+                    </Form.Group>
+                  </Col>
+                </Row>
+
+                <Row className="g-3">
+                  {(selectedOfflineForm.formFields || [])
+                    .filter((field) => !['fullname', 'email', 'name'].includes((field.fieldName || '').toLowerCase()))
+                    .map((field, idx) => {
+                      const val = offlineFieldValues[field.fieldName] ?? '';
+                      const label = `${field.label || field.fieldName}${field.required ? ' *' : ''}`;
+                      const isWide = ['textarea', 'checkbox', 'radio', 'file', 'file_multiple'].includes(field.fieldType);
+
+                      return (
+                        <Col md={isWide ? 12 : 6} key={field.fieldName || idx}>
+                          <Form.Group>
+                            <Form.Label style={{ fontWeight: 600, fontSize: '0.88rem' }}>{label}</Form.Label>
+                            {field.fieldType === 'textarea' ? (
+                              <Form.Control
+                                as="textarea"
+                                rows={2}
+                                value={val}
+                                placeholder={field.placeholder || ''}
+                                required={field.required}
+                                disabled={offlineSubmitting}
+                                onChange={(e) => setOfflineFieldValues((prev) => ({ ...prev, [field.fieldName]: e.target.value }))}
+                              />
+                            ) : field.fieldType === 'select' ? (
+                              <Form.Select
+                                value={val}
+                                required={field.required}
+                                disabled={offlineSubmitting}
+                                onChange={(e) => setOfflineFieldValues((prev) => ({ ...prev, [field.fieldName]: e.target.value }))}
+                              >
+                                <option value="">Please select</option>
+                                {(field.options || []).map((opt, oIdx) => (
+                                  <option key={oIdx} value={opt}>{opt}</option>
+                                ))}
+                              </Form.Select>
+                            ) : field.fieldType === 'radio' ? (
+                              <div className="d-flex flex-wrap gap-3 pt-1">
+                                {(field.options || []).map((opt, oIdx) => (
+                                  <Form.Check
+                                    key={oIdx}
+                                    type="radio"
+                                    id={`offline-${field.fieldName}-${oIdx}`}
+                                    name={`offline-${field.fieldName}`}
+                                    label={opt}
+                                    value={opt}
+                                    checked={val === opt}
+                                    required={field.required}
+                                    disabled={offlineSubmitting}
+                                    onChange={(e) => setOfflineFieldValues((prev) => ({ ...prev, [field.fieldName]: e.target.value }))}
+                                  />
+                                ))}
+                              </div>
+                            ) : field.fieldType === 'checkbox' ? (
+                              <div className="d-flex flex-wrap gap-3 pt-1">
+                                {(field.options && field.options.length > 0 ? field.options : [field.label || 'Yes']).map((opt, oIdx, arr) => {
+                                  const selectedArr = Array.isArray(val) ? val : (val === true ? [opt] : []);
+                                  const checked = selectedArr.includes(opt);
+                                  return (
+                                    <Form.Check
+                                      key={oIdx}
+                                      type="checkbox"
+                                      id={`offline-${field.fieldName}-${oIdx}`}
+                                      label={opt}
+                                      checked={checked}
+                                      required={field.required && arr.length === 1}
+                                      disabled={offlineSubmitting}
+                                      onChange={(e) => {
+                                        const next = new Set(selectedArr);
+                                        if (e.target.checked) next.add(opt);
+                                        else next.delete(opt);
+                                        const nextArr = Array.from(next);
+                                        setOfflineFieldValues((prev) => ({
+                                          ...prev,
+                                          [field.fieldName]: arr.length === 1 ? (nextArr.length === 1) : nextArr
+                                        }));
+                                      }}
+                                    />
+                                  );
+                                })}
+                              </div>
+                            ) : field.fieldType === 'file' || field.fieldType === 'file_multiple' ? (
+                              <Form.Control
+                                type="file"
+                                multiple={field.fieldType === 'file_multiple'}
+                                required={field.required}
+                                disabled={offlineSubmitting}
+                                accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
+                                onChange={(e) =>
+                                  setOfflineFieldValues((prev) => ({
+                                    ...prev,
+                                    [field.fieldName]: field.fieldType === 'file_multiple'
+                                      ? Array.from(e.target.files)
+                                      : e.target.files[0]
+                                  }))
+                                }
+                              />
+                            ) : (
+                              <Form.Control
+                                type={['email', 'number', 'date'].includes(field.fieldType) ? field.fieldType : 'text'}
+                                value={val}
+                                placeholder={field.placeholder || ''}
+                                required={field.required}
+                                disabled={offlineSubmitting}
+                                onChange={(e) => setOfflineFieldValues((prev) => ({ ...prev, [field.fieldName]: e.target.value }))}
+                              />
+                            )}
+                          </Form.Group>
+                        </Col>
+                      );
+                    })}
+                </Row>
+              </>
+            ) : (
+              <Alert variant="info" className="mb-0">
+                Select a Job / Position above to load its application form fields.
+              </Alert>
+            )}
           </Modal.Body>
           <Modal.Footer>
             <Button variant="secondary" onClick={() => setShowOfflineModal(false)} disabled={offlineSubmitting}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={offlineSubmitting}>
+            <Button type="submit" variant="primary" disabled={offlineSubmitting || !selectedOfflineForm}>
               {offlineSubmitting ? 'Saving...' : 'Save Offline Application'}
             </Button>
           </Modal.Footer>
         </Form>
+      </Modal>
+
+      {/* Offline Application Applied Details Popup */}
+      <Modal
+        show={Boolean(offlineDetailsCandidate)}
+        onHide={() => setOfflineDetailsCandidate(null)}
+        size="lg"
+        centered
+      >
+        <Modal.Header closeButton>
+          <Modal.Title style={{ fontWeight: 700, fontSize: '1.15rem' }}>
+            Offline Application Details
+          </Modal.Title>
+        </Modal.Header>
+        <Modal.Body style={{ maxHeight: '70vh', overflowY: 'auto' }}>
+          {offlineDetailsCandidate && (() => {
+            const appData = offlineDetailsCandidate.applicationData || {};
+            const appEntries = Object.entries(appData).filter(([, value]) => {
+              if (value === null || value === undefined || value === '') return false;
+              if (typeof value === 'string' && (value.startsWith('http://') || value.startsWith('https://'))) return false;
+              return true;
+            });
+
+            return (
+              <>
+                <Card className="mb-3" style={{ border: '1px solid var(--border)', background: 'var(--surface)' }}>
+                  <Card.Body>
+                    <Row className="g-2" style={{ fontSize: '0.88rem' }}>
+                      <Col sm={6}>
+                        <div className="text-muted small">Candidate ID</div>
+                        <div className="fw-bold" style={{ color: 'var(--primary)' }}>
+                          {offlineDetailsCandidate.candidateNumber || '—'}
+                        </div>
+                      </Col>
+                      <Col sm={6}>
+                        <div className="text-muted small">Candidate Name</div>
+                        <div className="fw-bold text-uppercase">
+                          {offlineDetailsCandidate.user?.name || offlineDetailsCandidate.personalDetails?.name || 'N/A'}
+                        </div>
+                      </Col>
+                      <Col sm={6}>
+                        <div className="text-muted small">Email</div>
+                        <div className="fw-semibold">
+                          {offlineDetailsCandidate.user?.email || offlineDetailsCandidate.personalDetails?.email || 'N/A'}
+                        </div>
+                      </Col>
+                      <Col sm={6}>
+                        <div className="text-muted small">Applied On</div>
+                        <div className="fw-semibold">
+                          {offlineDetailsCandidate.createdAt
+                            ? new Date(offlineDetailsCandidate.createdAt).toLocaleDateString('en-GB')
+                            : '—'}
+                        </div>
+                      </Col>
+                      <Col sm={6}>
+                        <div className="text-muted small">Job / Position</div>
+                        <div className="fw-semibold">
+                          {offlineDetailsCandidate.form?.position || 'N/A'}
+                          {offlineDetailsCandidate.form?.department ? ` (${offlineDetailsCandidate.form.department})` : ''}
+                        </div>
+                      </Col>
+                      <Col sm={6}>
+                        <div className="text-muted small">Created By</div>
+                        <div className="fw-bold" style={{ color: 'var(--primary)' }}>
+                          {offlineDetailsCandidate.createdByName || 'N/A'}
+                        </div>
+                      </Col>
+                    </Row>
+                  </Card.Body>
+                </Card>
+
+                <h6 className="text-uppercase text-muted mb-2" style={{ fontSize: '0.75rem', fontWeight: 700, letterSpacing: '0.06em' }}>
+                  Applied Details
+                </h6>
+                {appEntries.length > 0 ? (
+                  <Card style={{ border: '1px solid var(--border)', background: 'var(--surface)' }}>
+                    <Card.Body className="p-0">
+                      <Table striped size="sm" className="mb-0">
+                        <tbody>
+                          {appEntries.map(([key, value]) => (
+                            <tr key={key}>
+                              <td style={{ width: '38%', fontWeight: 600, color: 'var(--text-secondary)', padding: '0.5rem 0.75rem' }}>
+                                {key.replace(/([A-Z])/g, ' $1').replace(/^./, (str) => str.toUpperCase())}
+                              </td>
+                              <td style={{ padding: '0.5rem 0.75rem', color: 'var(--text-primary)' }}>
+                                <DataValueRenderer value={value} />
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </Table>
+                    </Card.Body>
+                  </Card>
+                ) : (
+                  <Alert variant="light" className="mb-0">No additional applied details available.</Alert>
+                )}
+              </>
+            );
+          })()}
+        </Modal.Body>
+        <Modal.Footer>
+          {offlineDetailsCandidate && (
+            <Button
+              variant="outline-primary"
+              className="me-auto"
+              onClick={() => {
+                const id = offlineDetailsCandidate._id;
+                setOfflineDetailsCandidate(null);
+                fetchCandidateProfile(id);
+              }}
+            >
+              View Full Profile
+            </Button>
+          )}
+          <Button variant="secondary" onClick={() => setOfflineDetailsCandidate(null)}>
+            Close
+          </Button>
+        </Modal.Footer>
       </Modal>
 
       <ToastNotificationContainer
