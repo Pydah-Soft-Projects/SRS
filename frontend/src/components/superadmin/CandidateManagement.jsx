@@ -1813,13 +1813,15 @@ const CandidateManagement = () => {
         });
         fd.append('candidateData', JSON.stringify(nonFileData));
         fd.append('userDetails', JSON.stringify(userDetails));
+        fd.append('submissionMode', 'offline');
         await api.post(`/forms/public/${selectedOfflineForm.uniqueLink}/submit`, fd, {
           headers: { 'Content-Type': 'multipart/form-data' }
         });
       } else {
         await api.post(`/forms/public/${selectedOfflineForm.uniqueLink}/submit`, {
           candidateData: cleanedData,
-          userDetails
+          userDetails,
+          submissionMode: 'offline'
         });
       }
 

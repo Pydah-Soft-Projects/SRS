@@ -798,7 +798,9 @@ router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
       console.error('Error generating candidate number on submission:', err);
     }
 
-    const applicationType = loggedInUser ? 'offline' : 'online';
+    const submissionMode = req.body?.submissionMode;
+    const isOfflineSubmission = submissionMode === 'offline' && Boolean(loggedInUser);
+    const applicationType = isOfflineSubmission ? 'offline' : 'online';
 
     // Create candidate submission (initially without documents if files exist)
     const candidate = new Candidate({
@@ -806,7 +808,7 @@ router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
       form: form._id,
       ...(candidateNumber ? { candidateNumber } : {}),
       applicationType,
-      ...(loggedInUser ? {
+      ...(isOfflineSubmission ? {
         createdBy: loggedInUser._id,
         createdByName: loggedInUser.name || loggedInUser.email || 'User'
       } : {}),
