@@ -2294,7 +2294,14 @@ const SubAdminManagement = () => {
                                 {user.name ? user.name.charAt(0).toUpperCase() : 'U'}
                               </div>
                               <div>
-                                <div style={{ fontWeight: 700, color: 'var(--text-primary)' }}>{user.name}</div>
+                                <div style={{ fontWeight: 700, color: 'var(--text-primary)', display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                  <span>{user.name}</span>
+                                  {user.role === 'super_admin' && (
+                                    <span style={{ background: 'var(--primary)', color: '#ffffff', padding: '1px 7px', borderRadius: '6px', fontWeight: 700, fontSize: '0.68rem' }}>
+                                      Super Admin
+                                    </span>
+                                  )}
+                                </div>
                                 <div style={{ fontSize: '0.78rem', color: 'var(--text-secondary)', display: 'flex', gap: '0.5rem', alignItems: 'center' }}>
                                   <span>{user.email}</span>
                                   {user.employeeId && (
@@ -2317,54 +2324,60 @@ const SubAdminManagement = () => {
                           </Td>
 
                           <Td>
-                            <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
-                              <select
-                                value={user.assignedRoleId || ''}
-                                onChange={(e) => handleQuickAssignRole(user, e.target.value)}
-                                title="Assign or switch role preset for this user"
-                                style={{
-                                  fontSize: '0.74rem',
-                                  fontWeight: 700,
-                                  color: user.assignedRoleId ? '#0369a1' : 'var(--text-secondary)',
-                                  background: user.assignedRoleId ? 'var(--primary-light)' : 'var(--background)',
-                                  border: `1.5px solid ${user.assignedRoleId ? '#7dd3fc' : 'var(--border-strong)'}`,
-                                  borderRadius: '6px',
-                                  padding: '2px 6px',
-                                  cursor: 'pointer',
-                                  outline: 'none'
-                                }}
-                              >
-                                <option value="">⚙️ Custom Access</option>
-                                {rolePresets.map((r) => (
-                                  <option key={r.id} value={r.id}>
-                                    {r.icon || '🛡️'} {r.name}
-                                  </option>
-                                ))}
-                              </select>
-                              <span style={{ background: 'var(--background)', color: 'var(--text-primary)', padding: '2px 8px', borderRadius: '6px', fontWeight: 700, fontSize: '0.78rem' }}>
-                                {permCount} module{permCount !== 1 ? 's' : ''}
+                            {user.role === 'super_admin' ? (
+                              <span style={{ background: 'var(--primary-light)', color: 'var(--primary)', padding: '3px 10px', borderRadius: '6px', fontWeight: 700, fontSize: '0.76rem' }}>
+                                Full System Access
                               </span>
-                              {user.hasPanelMemberAccess && (
-                                <span style={{ background: 'var(--primary-light)', color: 'var(--text-secondary)', padding: '2px 8px', borderRadius: '6px', fontWeight: 700, fontSize: '0.7rem' }}>
-                                  Panel
+                            ) : (
+                              <div style={{ display: 'flex', alignItems: 'center', gap: '0.45rem', flexWrap: 'wrap' }}>
+                                <select
+                                  value={user.assignedRoleId || ''}
+                                  onChange={(e) => handleQuickAssignRole(user, e.target.value)}
+                                  title="Assign or switch role preset for this user"
+                                  style={{
+                                    fontSize: '0.74rem',
+                                    fontWeight: 700,
+                                    color: user.assignedRoleId ? '#0369a1' : 'var(--text-secondary)',
+                                    background: user.assignedRoleId ? 'var(--primary-light)' : 'var(--background)',
+                                    border: `1.5px solid ${user.assignedRoleId ? '#7dd3fc' : 'var(--border-strong)'}`,
+                                    borderRadius: '6px',
+                                    padding: '2px 6px',
+                                    cursor: 'pointer',
+                                    outline: 'none'
+                                  }}
+                                >
+                                  <option value="">⚙️ Custom Access</option>
+                                  {rolePresets.map((r) => (
+                                    <option key={r.id} value={r.id}>
+                                      {r.icon || '🛡️'} {r.name}
+                                    </option>
+                                  ))}
+                                </select>
+                                <span style={{ background: 'var(--background)', color: 'var(--text-primary)', padding: '2px 8px', borderRadius: '6px', fontWeight: 700, fontSize: '0.78rem' }}>
+                                  {permCount} module{permCount !== 1 ? 's' : ''}
                                 </span>
-                              )}
-                              <button
-                                type="button"
-                                onClick={() => setViewingPermissions(user)}
-                                style={{
-                                  background: 'none',
-                                  border: 'none',
-                                  color: '#0284c7',
-                                  fontSize: '0.75rem',
-                                  fontWeight: 700,
-                                  cursor: 'pointer',
-                                  textDecoration: 'underline'
-                                }}
-                              >
-                                View
-                              </button>
-                            </div>
+                                {user.hasPanelMemberAccess && (
+                                  <span style={{ background: 'var(--primary-light)', color: 'var(--text-secondary)', padding: '2px 8px', borderRadius: '6px', fontWeight: 700, fontSize: '0.7rem' }}>
+                                    Panel
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setViewingPermissions(user)}
+                                  style={{
+                                    background: 'none',
+                                    border: 'none',
+                                    color: '#0284c7',
+                                    fontSize: '0.75rem',
+                                    fontWeight: 700,
+                                    cursor: 'pointer',
+                                    textDecoration: 'underline'
+                                  }}
+                                >
+                                  View
+                                </button>
+                              </div>
+                            )}
                           </Td>
 
                           <Td>
@@ -2374,15 +2387,21 @@ const SubAdminManagement = () => {
                           </Td>
 
                           <Td style={{ whiteSpace: 'nowrap' }}>
-                            <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'nowrap' }}>
-                              <ActionBtn onClick={() => handleEditUser(user)}>Edit</ActionBtn>
-                              <ActionBtn onClick={() => handleStatusToggle(user)}>
-                                {user.isActive ? 'Deactivate' : 'Activate'}
-                              </ActionBtn>
-                              <ActionBtn $variant="danger" onClick={() => handleDeleteUser(user._id)}>
-                                Delete
-                              </ActionBtn>
-                            </div>
+                            {user.role === 'super_admin' ? (
+                              <span style={{ fontSize: '0.76rem', color: 'var(--text-muted)', fontWeight: 600 }}>
+                                Protected
+                              </span>
+                            ) : (
+                              <div style={{ display: 'flex', gap: '0.45rem', flexWrap: 'nowrap' }}>
+                                <ActionBtn onClick={() => handleEditUser(user)}>Edit</ActionBtn>
+                                <ActionBtn onClick={() => handleStatusToggle(user)}>
+                                  {user.isActive ? 'Deactivate' : 'Activate'}
+                                </ActionBtn>
+                                <ActionBtn $variant="danger" onClick={() => handleDeleteUser(user._id)}>
+                                  Delete
+                                </ActionBtn>
+                              </div>
+                            )}
                           </Td>
                         </tr>
                       );

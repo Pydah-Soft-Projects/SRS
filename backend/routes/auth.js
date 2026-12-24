@@ -986,10 +986,10 @@ router.get('/sub-admins', authenticateToken, requireSuperAdminOrPermission('user
       'Pragma': 'no-cache',
       'Expires': '0'
     });
-    const subAdmins = await User.find({ role: 'sub_admin' })
+    const subAdmins = await User.find({ role: { $in: ['super_admin', 'sub_admin'] } })
       .select('-password')
       .populate('courses', 'campus department')
-      .sort({ createdAt: -1 });
+      .sort({ role: -1, createdAt: -1 });
 
     res.json({
       subAdmins,
