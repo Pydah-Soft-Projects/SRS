@@ -199,7 +199,7 @@ recruitmentFormSchema.methods.generateQRCode = async function() {
   };
 
   const frontendUrl = resolveFrontendUrl();
-  const formUrl = `${frontendUrl}/form/${this.uniqueLink}`;
+  const formUrl = `${frontendUrl}/form/${this.uniqueLink}?mode=offline`;
   
   try {
     const qrCodeDataURL = await QRCode.toDataURL(formUrl, {

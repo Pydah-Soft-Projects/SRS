@@ -949,7 +949,9 @@ router.get('/:id/application-pdf', authenticateToken, async (req, res) => {
 
     const candidate = await Candidate.findById(req.params.id)
       .populate('user', 'name email profile')
-      .populate('form', 'title position department campus formCategory');
+      .populate('form', 'title position department campus formCategory formFields')
+      .populate('testResults.test', 'title')
+      .populate('interviewFeedback.interview', 'title round type');;
 
     if (!candidate) {
       return res.status(404).json({ message: 'Candidate not found' });

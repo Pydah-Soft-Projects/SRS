@@ -49,7 +49,6 @@ const STAGE_META = {
   interview_scheduled: { label: 'Interview Scheduled', color: '#14b8a6' },
   awaiting_decision: { label: 'Awaiting Decision', color: 'var(--primary)' },
   selected: { label: 'Selected', color: '#0f766e' },
-  on_hold: { label: 'On Hold', color: 'var(--text-secondary)' },
   rejected: { label: 'Rejected', color: 'var(--danger)' }
 };
 
@@ -802,7 +801,6 @@ const formatDateTime = (date) => {
       { label: 'Approved', count: counts.approved || 0, color: '#0284c7', icon: <FaCheck /> },
       { label: 'Shortlisted', count: counts.shortlisted || 0, color: 'var(--primary-hover)', icon: <FaStar /> },
       { label: 'Pending', count: counts.pending || 0, color: 'var(--text-secondary)', icon: <FaClock /> },
-      { label: 'On Hold', count: counts.on_hold || 0, color: 'var(--warning)', icon: <FaHourglassHalf /> },
       { label: 'Rejected', count: counts.rejected || 0, color: 'var(--danger)', icon: <FaTimesCircle /> }
     ];
 

@@ -564,6 +564,10 @@ const PublicForm = () => {
       });
       setFileUploads(initialFileUploads);
 
+      const submissionMode = new URLSearchParams(window.location.search).get('mode') === 'offline'
+        ? 'offline'
+        : 'online';
+
       const hasFile = files.length > 0;
 
       if (hasFile) {
@@ -584,6 +588,7 @@ const PublicForm = () => {
         });
         fd.append('candidateData', JSON.stringify(nonFileData));
         fd.append('userDetails', JSON.stringify(userDetails));
+        fd.append('submissionMode', submissionMode);
 
         const resp = await uploadWithProgress(
           `/forms/public/${uniqueLink}/submit`,
@@ -648,7 +653,8 @@ const PublicForm = () => {
         setSubmissionState('processing');
         const resp = await api.post(`/forms/public/${uniqueLink}/submit`, {
           candidateData: cleanedFormData,
-          userDetails
+          userDetails,
+          submissionMode
         });
         if (resp?.data?.warnings?.length) {
           setError(resp.data.warnings.join('\n'));

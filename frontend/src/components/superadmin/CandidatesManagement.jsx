@@ -618,12 +618,7 @@ const CandidatesManagement = () => {
               >
                 Select Candidate
               </Button>
-              <Button
-                variant="warning"
-                onClick={() => setFinalDecision(selectedCandidate._id, 'on_hold', 'Placed on hold for further consideration')}
-              >
-                Put On Hold
-              </Button>
+
               <Button
                 variant="danger"
                 onClick={() => setFinalDecision(selectedCandidate._id, 'rejected', 'Not selected for the position')}

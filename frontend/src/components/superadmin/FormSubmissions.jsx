@@ -97,7 +97,7 @@ const FormSubmissions = () => {
   const pendingCandidates = useMemo(() => (
     filteredCandidates.filter(candidate => {
       const status = candidate.status || 'pending';
-      return status === 'pending' || status === 'on_hold';
+      return status === 'pending';
     })
   ), [filteredCandidates]);
 
@@ -283,8 +283,7 @@ const FormSubmissions = () => {
       approved: { bg: '#ecfdf5', color: '#047857', border: '#a7f3d0', label: 'Approved' },
       rejected: { bg: 'var(--danger-light)', color: 'var(--primary)', border: 'var(--danger-light)', label: 'Rejected' },
       shortlisted: { bg: 'var(--primary-light)', color: 'var(--primary-hover)', border: 'var(--border)', label: 'Shortlisted' },
-      selected: { bg: 'var(--success-light)', color: 'var(--success)', border: '#86efac', label: 'Selected' },
-      on_hold: { bg: '#fefce8', color: '#a16207', border: '#fef08a', label: 'On Hold' }
+      selected: { bg: 'var(--success-light)', color: 'var(--success)', border: '#86efac', label: 'Selected' }
     };
     const s = statusMap[status] || { bg: 'var(--background)', color: 'var(--text-secondary)', border: 'var(--border)', label: status };
     return (
@@ -750,7 +749,7 @@ const FormSubmissions = () => {
                 </thead>
                 <tbody>
                   {paginatedCandidates.map(candidate => {
-                    const isPending = candidate.status === 'pending' || candidate.status === 'on_hold' || !candidate.status;
+                    const isPending = candidate.status === 'pending' || !candidate.status;
                     return (
                       <tr key={candidate._id}>
                         <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.35rem' }}>

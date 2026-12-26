@@ -364,9 +364,6 @@ const TestResults = ({ embedded = false, refreshToken = 0 }) => {
                     if (finalDecision === 'rejected' || candidateStatus === 'rejected') {
                       return { label: 'Rejected', variant: 'danger' };
                     }
-                    if (finalDecision === 'on_hold' || candidateStatus === 'on_hold') {
-                      return { label: 'On Hold', variant: 'warning' };
-                    }
                     if (candidateStatus === 'shortlisted') {
                       return { label: 'Moved to Interview', variant: 'info' };
                     }
@@ -382,9 +379,6 @@ const TestResults = ({ embedded = false, refreshToken = 0 }) => {
                     }
                     if (finalDecision === 'rejected' || candidateStatus === 'rejected') {
                       return { type: 'status', label: 'Candidate Rejected', variant: 'danger' };
-                    }
-                    if (finalDecision === 'on_hold' || candidateStatus === 'on_hold') {
-                      return { type: 'status', label: 'Candidate On Hold', variant: 'warning' };
                     }
                     if (candidateStatus === 'shortlisted') {
                       return { type: 'status', label: 'Moved to Interview', variant: 'info' };

@@ -204,18 +204,33 @@ const generateApplicationProfilePdf = async (candidate, res) => {
     const sideWidth = photoX - leftX - 14;
     const pageBottom = pageHeight - PAGE_MARGIN - 24;
     const footerTextY = pageHeight - PAGE_MARGIN - 14;
-
-    const sectionHeaderH = 20;
-    const sectionHeaderFont = 10;
-    const tableHeaderH = 22;
-    const tableHeaderFont = 9;
-    const tableBodyFont = 8.5;
-    const gridLabelFont = 8;
-    const gridValueFont = 9;
-    const sectionGap = 10;
+    const sectionHeaderH = 18;
+    const sectionHeaderFont = 9.5;
+    const tableHeaderH = 19;
+    const tableHeaderFont = 8.5;
+    const tableBodyFont = 8;
+    const gridLabelFont = 7.5;
+    const gridValueFont = 8.5;
+    const sectionGap = 7;
 
     const documents = candidate.documents || [];
     const modalEntries = getModalFilteredEntries(appData);
+    const seenKeys = new Set(modalEntries.map(([k]) => k.toLowerCase()));
+
+    // Include any form-defined fields (except name/email/phone/file) so all application form fields are represented
+    const formFields = Array.isArray(candidate.form?.formFields) ? candidate.form.formFields : [];
+    formFields.forEach((field) => {
+      const fName = field?.fieldName;
+      if (!fName) return;
+      const lower = fName.toLowerCase();
+      if (EXCLUDED_FIELD_KEYS.some((ex) => lower.includes(ex))) return;
+      if (['file', 'file_multiple'].includes(field.fieldType)) return;
+      if (!seenKeys.has(lower)) {
+        seenKeys.add(lower);
+        modalEntries.push([fName, appData[fName] ?? '—']);
+      }
+    });
+
     const textFields = [];
     const tableBlocks = [];
 
@@ -270,13 +285,13 @@ const generateApplicationProfilePdf = async (candidate, res) => {
     };
 
     const measureRowHeight = (cells, colWidths, fontSize) => {
-      let maxCellH = 20;
+      let maxCellH = 17;
       cells.forEach((cell, idx) => {
         const textH = doc.heightOfString(String(cell ?? '—'), {
           width: colWidths[idx] - 10,
           fontSize
         });
-        maxCellH = Math.max(maxCellH, textH + 12);
+        maxCellH = Math.max(maxCellH, textH + 8);
       });
       return maxCellH;
     };
@@ -340,10 +355,10 @@ const generateApplicationProfilePdf = async (candidate, res) => {
           if (index < pairs.length) rowPairs.push(pairs[index]);
         }
 
-        let rowHeight = 28;
+        let rowHeight = 23;
         rowPairs.forEach(([, value]) => {
           const valueH = doc.heightOfString(String(value), { width: colWidth, fontSize: gridValueFont });
-          rowHeight = Math.max(rowHeight, valueH + 20);
+          rowHeight = Math.max(rowHeight, valueH + 15);
         });
         ensureSpace(rowHeight);
 
@@ -390,18 +405,28 @@ const generateApplicationProfilePdf = async (candidate, res) => {
 
     // ----- Candidate summary (left of photo — matches view dialog header) -----
     y = photoY;
-    doc.fontSize(14).font('Helvetica-Bold').fillColor(COLORS.primary)
+    doc.fontSize(13.5).font('Helvetica-Bold').fillColor(COLORS.primary)
       .text(candidateDisplayName, leftX, y, { width: sideWidth });
-    y = doc.y + 6;
+    y = doc.y + 4;
+
+    const idAndModeLine = [
+      candidate.candidateNumber ? `ID: ${candidate.candidateNumber}` : null,
+      `Mode: ${(candidate.applicationType || 'online').toUpperCase()}${candidate.applicationType === 'offline' && candidate.createdByName ? ` (By: ${candidate.createdByName})` : ''}`,
+      candidate.createdAt ? `Applied: ${new Date(candidate.createdAt).toLocaleDateString('en-GB')}` : null
+    ].filter(Boolean).join('  |  ');
+
+    doc.fontSize(8.5).font('Helvetica-Bold').fillColor(COLORS.text)
+      .text(idAndModeLine, leftX, y, { width: sideWidth });
+    y = doc.y + 3;
 
     doc.fontSize(gridValueFont).font('Helvetica').fillColor(COLORS.text)
       .text(formatTextValue(candidate.user?.email || appData.email), leftX, y, { width: sideWidth });
-    y = doc.y + 3;
+    y = doc.y + 2;
 
     const phone = candidate.user?.profile?.phone || appData.phone || appData.mobileNumber || appData.mobile;
     if (phone) {
       doc.text(`Phone: ${formatTextValue(phone)}`, leftX, y, { width: sideWidth });
-      y = doc.y + 3;
+      y = doc.y + 2;
     }
 
     const positionLine = [
@@ -411,13 +436,15 @@ const generateApplicationProfilePdf = async (candidate, res) => {
     ].filter(Boolean).join(' · ');
     if (positionLine) {
       doc.fillColor(COLORS.muted).text(positionLine, leftX, y, { width: sideWidth });
-      y = doc.y + 3;
+      y = doc.y + 2;
     }
 
+    const rawStatus = (candidate.status || 'applied').toLowerCase();
+    const displayStatus = rawStatus === 'pending' ? 'APPLIED' : rawStatus === 'approved' ? 'SHORTLISTED' : rawStatus.toUpperCase();
     doc.fillColor(COLORS.text)
-      .text(`Status: ${(candidate.status || 'pending').toUpperCase()}`, leftX, y, { width: sideWidth });
+      .text(`Status: ${displayStatus}`, leftX, y, { width: sideWidth });
 
-    y = Math.max(doc.y + 12, photoY + PHOTO_H + sectionGap);
+    y = Math.max(doc.y + 8, photoY + PHOTO_H + sectionGap);
 
     // ----- Application Responses (same fields as view dialog) -----
     if (textFields.length > 0 || tableBlocks.length > 0) {
@@ -450,6 +477,41 @@ const generateApplicationProfilePdf = async (candidate, res) => {
         rows: documents.map((d) => [d.name || 'Document', d.url ? 'Uploaded' : '—']),
         colWidths: [fullWidth - 90, 90]
       });
+    }
+
+    // ----- Evaluation Summary & Remarks (fills remaining single-page space cleanly) -----
+    const testResults = Array.isArray(candidate.testResults) ? candidate.testResults : [];
+    const interviewFeedback = Array.isArray(candidate.interviewFeedback) ? candidate.interviewFeedback : [];
+    const remarksList = Array.isArray(candidate.remarks) ? candidate.remarks : [];
+
+    drawSectionHeader('Recruitment Evaluation & Remarks');
+    const avgTestPct = testResults.length > 0
+      ? `${(testResults.reduce((s, t) => s + (t.percentage || 0), 0) / testResults.length).toFixed(1)}%`
+      : '—';
+    const avgInterviewRating = interviewFeedback.length > 0
+      ? `${(interviewFeedback.reduce((s, f) => s + (f.ratings?.overallRating || 0), 0) / interviewFeedback.length).toFixed(1)}/5`
+      : '—';
+
+    drawTextFieldGrid([
+      ['Tests Completed', String(testResults.length)],
+      ['Average Test Score', avgTestPct],
+      ['Interviews Completed', `${interviewFeedback.length} (Avg: ${avgInterviewRating})`]
+    ]);
+
+    if (remarksList.length > 0) {
+      drawTable({
+        headers: ['Added By', 'Date & Time', 'Remark'],
+        rows: remarksList.map((r) => [
+          r.addedByName || 'User',
+          r.createdAt ? new Date(r.createdAt).toLocaleString('en-GB') : '—',
+          r.text || '—'
+        ]),
+        colWidths: [110, 115, fullWidth - 225]
+      });
+    } else {
+      doc.fontSize(8.5).font('Helvetica').fillColor(COLORS.muted)
+        .text('Remarks: No remarks recorded yet.', leftX, y, { width: fullWidth });
+      y = doc.y + 6;
     }
 
     // ----- Footer on every page -----

@@ -74,14 +74,16 @@ const buildFieldFolderName = (fieldName, index) => {
 };
 
 const normalizeFormLink = (uniqueLink, req) => `${getFrontendAppUrl(req)}/form/${uniqueLink}`;
+const normalizeQrLink = (uniqueLink, req) => `${normalizeFormLink(uniqueLink, req)}?mode=offline`;
 
 const normalizeFormForResponse = (formDoc, req) => {
   const form = typeof formDoc.toObject === 'function' ? formDoc.toObject() : { ...formDoc };
   if (form?.uniqueLink) {
     const safeLink = normalizeFormLink(form.uniqueLink, req);
+    const safeQrLink = normalizeQrLink(form.uniqueLink, req);
     form.publicUrl = safeLink;
     if (form.qrCode && typeof form.qrCode === 'object') {
-      form.qrCode = { ...form.qrCode, url: safeLink };
+      form.qrCode = { ...form.qrCode, url: safeQrLink };
     }
   }
   return form;
@@ -163,7 +165,7 @@ router.post('/', authenticateToken, requireSuperAdminOrWritePermission('forms.ma
       title,
       description,
       formType: formType || 'candidate_profile',
-      formCategory: formType === 'candidate_profile' ? formCategory : undefined,
+      formCategory: formCategory || undefined,
       campus: formType === 'candidate_profile' ? campus : undefined,
       position: formType === 'candidate_profile' ? position : undefined,
       // Department is only required for teaching forms, optional for non-teaching
@@ -348,9 +350,9 @@ router.get('/:id/qr-code', authenticateToken, requireSuperAdminOrPermission('for
       return res.status(403).json({ message: 'This job application is closed or no longer accepting submissions.' });
     }
 
-    const normalizedLink = normalizeFormLink(form.uniqueLink, req);
+    const normalizedQrLink = normalizeQrLink(form.uniqueLink, req);
     const currentQrUrl = form.qrCode?.url || '';
-    const shouldRegenerateQr = !form.qrCode?.data || currentQrUrl.includes(',') || currentQrUrl !== normalizedLink;
+    const shouldRegenerateQr = !form.qrCode?.data || currentQrUrl.includes(',') || currentQrUrl !== normalizedQrLink;
 
     if (shouldRegenerateQr) {
       await form.generateQRCode();
@@ -365,9 +367,9 @@ router.get('/:id/qr-code', authenticateToken, requireSuperAdminOrPermission('for
         uniqueLink: form.uniqueLink,
         qrCode: {
           ...(form.qrCode || {}),
-          url: normalizedLink
+          url: normalizedQrLink
         },
-        publicUrl: normalizedLink,
+        publicUrl: normalizeFormLink(form.uniqueLink, req),
         isActive: form.isActive
       }
     });
@@ -452,7 +454,7 @@ router.put('/:id', authenticateToken, requireSuperAdminOrWritePermission('forms.
       title,
       description,
       formType: originalFormType, // Preserve original form type
-      formCategory: originalFormType === 'candidate_profile' ? formCategory : undefined,
+      formCategory: formCategory || existingForm.formCategory || undefined,
       campus: originalFormType === 'candidate_profile' ? campus : undefined,
       position: originalFormType === 'candidate_profile' ? position : undefined,
       // Department is only required for teaching forms, optional for non-teaching
@@ -799,7 +801,7 @@ router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
     }
 
     const submissionMode = req.body?.submissionMode;
-    const isOfflineSubmission = submissionMode === 'offline' && Boolean(loggedInUser);
+    const isOfflineSubmission = submissionMode === 'offline';
     const applicationType = isOfflineSubmission ? 'offline' : 'online';
 
     // Create candidate submission (initially without documents if files exist)
@@ -809,8 +811,8 @@ router.post('/public/:uniqueLink/submit', upload.any(), async (req, res) => {
       ...(candidateNumber ? { candidateNumber } : {}),
       applicationType,
       ...(isOfflineSubmission ? {
-        createdBy: loggedInUser._id,
-        createdByName: loggedInUser.name || loggedInUser.email || 'User'
+        ...(loggedInUser ? { createdBy: loggedInUser._id } : {}),
+        createdByName: loggedInUser ? (loggedInUser.name || loggedInUser.email || 'User') : 'QR Scan'
       } : {}),
       status: 'applied',
       applicationData: candidateData || {},

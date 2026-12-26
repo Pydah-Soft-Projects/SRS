@@ -1,6 +1,6 @@
 import React, { useState, useEffect, useCallback } from 'react';
 import { Container, Row, Col, Card, Table, Button, Modal, Form, Badge, Spinner, Tabs, Tab } from 'react-bootstrap';
-import { FaEdit, FaQrcode, FaCopy, FaPowerOff, FaTrashAlt } from 'react-icons/fa';
+import { FaEdit, FaQrcode, FaCopy, FaClone, FaPowerOff, FaTrashAlt } from 'react-icons/fa';
 import api from '../../services/api';
 import SkeletonLoader from '../SkeletonLoader';
 import { useAuth } from '../../contexts/AuthContext';
@@ -49,10 +49,13 @@ const FormsManagement = () => {
   const [departments, setDepartments] = useState([]);
   const [departmentsLoading, setDepartmentsLoading] = useState(false);
   const [courses, setCourses] = useState([]);
+  const [sdmsColleges, setSdmsColleges] = useState([]);
+  const [sdmsCourses, setSdmsCourses] = useState([]);
 
   useEffect(() => {
       fetchForms();
       fetchCourses();
+      fetchSdmsOptions();
     }, []);
 
   useEffect(() => {
@@ -113,6 +116,16 @@ const FormsManagement = () => {
     } catch (error) {
       console.error('Error fetching courses:', error);
       setCourses([]);
+    }
+  };
+
+  const fetchSdmsOptions = async () => {
+    try {
+      const response = await api.get('/courses/sdms');
+      setSdmsColleges(response.data.colleges || []);
+      setSdmsCourses(response.data.courses || []);
+    } catch (error) {
+      console.error('Error fetching SDMS options:', error);
     }
   };
 
@@ -200,6 +213,22 @@ const FormsManagement = () => {
     }
   }, [courses, getActualCampusName]);
   
+  const sdmsBranches = React.useMemo(() => {
+    const names = [];
+    sdmsCourses.forEach((course) => {
+      (course.branches || []).forEach((branch) => {
+        if (branch?.isActive !== false && branch?.name) {
+          names.push(branch.name);
+        }
+      });
+    });
+    return [...new Set(names)].sort();
+  }, [sdmsCourses]);
+
+  const availableDepartments = React.useMemo(() => {
+    return [...new Set([...(departments || []), ...sdmsBranches])].sort();
+  }, [departments, sdmsBranches]);
+
   useEffect(() => {
     // Only fetch departments for teaching forms
     if (formData.campus && formData.formCategory === 'teaching') {
@@ -371,6 +400,44 @@ const FormsManagement = () => {
       } catch (error) {
         setToast({ type: 'danger', message: 'Failed to load form for editing' });
         console.error('Error loading form:', error);
+      }
+    };
+
+    const handleDuplicateForm = async (form) => {
+      try {
+        const response = await api.get(`/forms/${form._id}`);
+        const fullForm = response.data.form;
+
+        const closingDateValue = fullForm.closingDate
+          ? new Date(fullForm.closingDate).toISOString().split('T')[0]
+          : '';
+        const existingFields = fullForm.formFields || [];
+        const formCategory = fullForm.formCategory || 'teaching';
+
+        setFormData({
+          title: fullForm.title ? `${fullForm.title} (Copy)` : '',
+          description: fullForm.description || '',
+          formType: fullForm.formType || 'candidate_profile',
+          formCategory,
+          campus: fullForm.campus || '',
+          position: fullForm.position || '',
+          department: fullForm.department || '',
+          closingDate: closingDateValue,
+          vacancies: fullForm.vacancies || 1,
+          requirements: fullForm.requirements || {
+            experience: { min: 0, max: 0, preferred: '' },
+            skills: [],
+            qualifications: [],
+            responsibilities: []
+          },
+          formFields: existingFields
+        });
+
+        setEditingForm(null);
+        setShowCreateModal(true);
+      } catch (error) {
+        setToast({ type: 'danger', message: 'Failed to duplicate job form' });
+        console.error('Error duplicating form:', error);
       }
     };
   
@@ -603,7 +670,7 @@ const FormsManagement = () => {
     };
 
     const getFormCategoryBadge = (form) => {
-      if (form.formType === 'candidate_profile' && form.formCategory) {
+      if (form.formCategory) {
         const category = form.formCategory === 'teaching' ? 'Teaching' : 'Non-Teaching';
         const variant = form.formCategory === 'teaching' ? 'primary' : 'secondary';
         return <Badge bg={variant} className="me-1" style={{ fontSize: '0.72rem', padding: '0.28rem 0.45rem', fontWeight: 600 }}>{category}</Badge>;
@@ -621,7 +688,33 @@ const FormsManagement = () => {
               <p>Step 1: Create recruitment forms and generate submission links for candidates.</p>
             </div>
             {canWrite && (
-              <Button variant="primary" onClick={() => setShowCreateModal(true)}>
+              <Button
+                variant="primary"
+                onClick={() => {
+                  const nextFormType = activeTab === 'feedback' ? 'feedback_form' : 'candidate_profile';
+                  const nextFormCategory = activeTab === 'non_teaching' ? 'non_teaching' : 'teaching';
+                  setEditingForm(null);
+                  setFormData({
+                    title: '',
+                    description: '',
+                    formType: nextFormType,
+                    formCategory: nextFormCategory,
+                    campus: '',
+                    position: '',
+                    department: '',
+                    closingDate: '',
+                    vacancies: 1,
+                    requirements: {
+                      experience: { min: 0, max: 0, preferred: '' },
+                      skills: [],
+                      qualifications: [],
+                      responsibilities: []
+                    },
+                    formFields: []
+                  });
+                  setShowCreateModal(true);
+                }}
+              >
                 Create New Job
               </Button>
             )}
@@ -725,26 +818,48 @@ const FormsManagement = () => {
                           <td className="text-center" style={{ verticalAlign: 'middle', padding: '0.45rem 0.4rem' }}>
                             <div className="d-flex gap-1 justify-content-center align-items-center">
                               {canWrite && (
-                                <Button
-                                  variant="primary"
-                                  size="sm"
-                                  title="Edit Form"
-                                  onClick={() => handleEditForm(form)}
-                                  style={{
-                                    display: 'inline-flex',
-                                    alignItems: 'center',
-                                    justifyContent: 'center',
-                                    width: '28px',
-                                    height: '28px',
-                                    padding: 0,
-                                    borderRadius: '6px',
-                                    background: 'linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%)',
-                                    border: 'none',
-                                    color: '#fff'
-                                  }}
-                                >
-                                  <FaEdit size={13} />
-                                </Button>
+                                <>
+                                  <Button
+                                    variant="primary"
+                                    size="sm"
+                                    title="Edit Form"
+                                    onClick={() => handleEditForm(form)}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      width: '28px',
+                                      height: '28px',
+                                      padding: 0,
+                                      borderRadius: '6px',
+                                      background: 'linear-gradient(135deg, var(--primary) 0%, var(--primary-hover) 100%)',
+                                      border: 'none',
+                                      color: '#fff'
+                                    }}
+                                  >
+                                    <FaEdit size={13} />
+                                  </Button>
+                                  <Button
+                                    variant="secondary"
+                                    size="sm"
+                                    title="Duplicate Job"
+                                    onClick={() => handleDuplicateForm(form)}
+                                    style={{
+                                      display: 'inline-flex',
+                                      alignItems: 'center',
+                                      justifyContent: 'center',
+                                      width: '28px',
+                                      height: '28px',
+                                      padding: 0,
+                                      borderRadius: '6px',
+                                      background: 'linear-gradient(135deg, #4f46e5 0%, #6366f1 100%)',
+                                      border: 'none',
+                                      color: '#fff'
+                                    }}
+                                  >
+                                    <FaClone size={12} />
+                                  </Button>
+                                </>
                               )}
                               <Button
                                 variant="info"
@@ -906,9 +1021,9 @@ const FormsManagement = () => {
                           📋 Basic Information
                         </h6>
                         <Row>
-                          <Col md={8}>
+                          <Col md={12}>
                             <Form.Group className="mb-3">
-                              <Form.Label style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Form Title *</Form.Label>
+                              <Form.Label style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Job Title *</Form.Label>
                               <Form.Control
                                 type="text"
                                 value={formData.title}
@@ -920,36 +1035,6 @@ const FormsManagement = () => {
                                   padding: '0.75rem'
                                 }}
                               />
-                            </Form.Group>
-                          </Col>
-                          <Col md={4}>
-                            <Form.Group className="mb-3">
-                              <Form.Label style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Form Type *</Form.Label>
-                              <Form.Select
-                                value={formData.formType}
-                                onChange={(e) => setFormData(prev => ({
-                                  ...prev,
-                                  formType: e.target.value,
-                                  position: e.target.value === 'candidate_profile' ? prev.position : '',
-                                  department: e.target.value === 'candidate_profile' ? prev.department : ''
-                                }))}
-                                required
-                                disabled={!!editingForm}
-                                style={{ 
-                                  border: '1px solid #ced4da',
-                                  borderRadius: '6px',
-                                  padding: '0.75rem',
-                                  backgroundColor: editingForm ? 'var(--border)' : 'white'
-                                }}
-                              >
-                                <option value="candidate_profile">Candidate Profile Form</option>
-                                <option value="feedback_form">Feedback Form</option>
-                              </Form.Select>
-                              {editingForm && (
-                                <Form.Text className="text-muted">
-                                  Form type cannot be changed after creation
-                                </Form.Text>
-                              )}
                             </Form.Group>
                           </Col>
                         </Row>
@@ -972,29 +1057,9 @@ const FormsManagement = () => {
                           }}>
                             🎯 Candidate Profile Details
                           </h6>
-                          <Row>
-                            <Col md={editingForm ? 12 : 6}>
-                              <Form.Group className="mb-3">
-                                <Form.Label style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Form Category *</Form.Label>
-                                <Form.Select
-                                  value={formData.formCategory}
-                                  onChange={(e) => setFormData(prev => ({ ...prev, formCategory: e.target.value }))}
-                                  required
-                                  disabled={!!editingForm}
-                                  style={{ 
-                                    border: '1px solid #ced4da',
-                                    borderRadius: '6px',
-                                    padding: '0.75rem',
-                                    backgroundColor: editingForm ? 'var(--border)' : 'white'
-                                  }}
-                                >
-                                  <option value="teaching">Teaching</option>
-                                  <option value="non_teaching">Non-Teaching</option>
-                                </Form.Select>
-                              </Form.Group>
-                            </Col>
-                            {!editingForm && (
-                              <Col md={6}>
+                          {!editingForm && (
+                            <Row>
+                              <Col md={12}>
                                 <Form.Group className="mb-3">
                                   <Form.Label style={{ fontWeight: 600, color: 'var(--text-secondary)' }}>Quick Templates</Form.Label>
                                   <div className="d-flex gap-2">
@@ -1027,8 +1092,8 @@ const FormsManagement = () => {
                                   </div>
                                 </Form.Group>
                               </Col>
-                            )}
-                          </Row>
+                            </Row>
+                          )}
                           <Row>
                             <Col md={formData.formCategory === 'teaching' ? 4 : 6}>
                               <Form.Group className="mb-3">
@@ -1045,10 +1110,14 @@ const FormsManagement = () => {
                                   }}
                                 >
                                   <option value="">Select Campus</option>
-                                  <option value="Btech">Btech</option>
-                                  <option value="Degree">Degree</option>
-                                  <option value="Pharmacy">Pharmacy</option>
-                                  <option value="Diploma">Diploma</option>
+                                  {sdmsColleges.map((college) => (
+                                    <option key={college.id} value={college.name}>
+                                      {college.code ? `${college.code} - ` : ''}{college.name}
+                                    </option>
+                                  ))}
+                                  {formData.campus && !sdmsColleges.some((c) => c.name === formData.campus) && (
+                                    <option value={formData.campus}>{formData.campus}</option>
+                                  )}
                                 </Form.Select>
                               </Form.Group>
                             </Col>
@@ -1084,7 +1153,7 @@ const FormsManagement = () => {
                                     >
                                       <option>Loading departments...</option>
                                     </Form.Select>
-                                  ) : departments.length > 0 ? (
+                                  ) : availableDepartments.length > 0 ? (
                                     <Form.Select
                                       value={formData.department}
                                       onChange={(e) => setFormData(prev => ({ ...prev, department: e.target.value }))}
@@ -1096,7 +1165,7 @@ const FormsManagement = () => {
                                       }}
                                     >
                                       <option value="">Select Department</option>
-                                      {departments.map((dept, idx) => (
+                                      {availableDepartments.map((dept, idx) => (
                                         <option key={idx} value={dept}>{dept}</option>
                                       ))}
                                     </Form.Select>

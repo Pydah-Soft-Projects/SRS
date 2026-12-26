@@ -1002,7 +1002,7 @@ const TestsManagement = () => {
     setCandidatesLoading(true);
     try {
       const response = await api.get('/candidates');
-      const candidatePoolStatuses = ['approved', 'shortlisted', 'selected', 'on_hold'];
+      const candidatePoolStatuses = ['approved', 'shortlisted', 'selected'];
       const pool = (response.data.candidates || []).filter(candidate => candidatePoolStatuses.includes(candidate.status));
       // Ensure form is populated with campus and department
       const candidatesWithForm = pool.map(candidate => {
@@ -2363,9 +2363,6 @@ const TestsManagement = () => {
                                   } else if (finalDecision === 'rejected' || status === 'rejected') {
                                     label = 'Rejected';
                                     variant = 'danger';
-                                  } else if (finalDecision === 'on_hold' || status === 'on_hold') {
-                                    label = 'On Hold';
-                                    variant = 'warning';
                                   } else if (workflowStage === 'awaiting_decision') {
                                     label = 'Awaiting Decision';
                                     variant = 'info';
